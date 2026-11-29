@@ -203,7 +203,7 @@ Markers are keyed per vehicle, so a refresh moves a pin rather than rebuilding i
 Tap a bus — its pin on the map or its row in the list — to see where it is on its route:
 
 - **The road still to drive to your stop** is drawn thick, in the bus's own colour (amber, or red when arriving). The road it has already covered is a faint dotted line, and the route beyond your stop is faint and solid, so the whole line is there for context.
-- **Every stop on the route** is a dot; the ones between the bus and your stop are brighter, and the card says how many: "4 stops before yours", or "Next stop is yours".
+- **Every stop on the route** is a dot; the ones between the bus and your stop are brighter, and the card says how many: "4 stops before yours", or "Next stop is yours". The count, the bright dots and the bright line follow the gliding pin, not LTA's last fix, so a stop counts as passed when the pin passes it rather than up to 20 s later.
 - **A card along the map's bottom edge** names the service, destination and countdown, the stop, the distance by road, vehicle type and crowding. It replaces the old pin popup, which sat on the bus and hid the very road it was about to drive. The zoom buttons moved to the top right to make room.
 - **The map frames the bus and the road to your stop** on a tap — not the whole route, which can cross the island — and then stays put: each 20-second refresh moves the split point along the line without moving the map.
 - **The grey stop signs step aside** while a route is showing; the route's own stops are the ones that matter. Tap empty map, the card's ✕, or press Escape to put everything back.

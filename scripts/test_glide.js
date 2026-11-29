@@ -94,4 +94,19 @@ assert.equal(Glide.shadowTravelled(600, seenAt - 15_000, s(120), seenAt), 75);
 // While the shadow holds short of the stop, the aim holds with it.
 assert.equal(Glide.aimTravelled(600, T0, s(120), s(110)), 600 - Glide.HOLD_M);
 
+// The route card follows the pin, not the last fix. Route metres: your stop
+// at 1000, stops on the way at 200, 400, 600, 800.
+const stopsM = [0, 200, 400, 600, 800, 1000, 1200];
+// The pin with 700 m left is 300 m along the route.
+assert.equal(Glide.pinAlong(1000, 700), 300);
+// Never before the route's start or past your stop.
+assert.equal(Glide.pinAlong(1000, 1500), 0);
+assert.equal(Glide.pinAlong(1000, -20), 1000);
+// Stops strictly between the pin and yours: 400, 600, 800.
+assert.equal(Glide.stopsToGo(stopsM, 300, 1000), 3);
+// Gliding past the stop at 400 drops the count, with no new fix needed.
+assert.equal(Glide.stopsToGo(stopsM, 401, 1000), 2);
+// Past the last one: your stop is next. Your own stop is never counted.
+assert.equal(Glide.stopsToGo(stopsM, 850, 1000), 0);
+
 console.log("glide.js: all checks passed");
