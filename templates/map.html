@@ -588,6 +588,7 @@
       var routeLayer = L.layerGroup().addTo(map);
       var routeCache = {}; // "service|pattern" -> promise of {line, stops}
       var selected = null; // the marker whose route is drawn
+      var routeView = null; // that route's moving parts, for placeRoute()
 
       function rowOf(marker) {
         for (var key in markers) {
@@ -632,7 +633,34 @@
         return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
       }
 
+      // Splits the drawn route at alongM (route metres): the covered line,
+      // the bright line still to drive, which stop dots are still to come,
+      // and the count on the card. Called once when the route is drawn, then
+      // by the glide tick as the pin moves, so a stop is "passed" when the
+      // pin passes it, not 20 s later when LTA's next fix says so.
+      function placeRoute(view, alongM) {
+        // Under a metre since last time: nothing on screen would change.
+        if (view.alongM !== null && Math.abs(alongM - view.alongM) < 1) return;
+        view.alongM = alongM;
+        view.done.setLatLngs(stretch(view.line, 0, alongM));
+        view.ahead.setLatLngs(stretch(view.line, alongM, view.stopM));
+        var toGo = Glide.stopsToGo(view.stops.map(function (s) { return s.m; }), alongM, view.stopM);
+        if (toGo === view.toGo) return; // no stop passed: dots and words stand
+        view.toGo = toGo;
+        view.stops.forEach(function (s) {
+          var coming = s.m > alongM && s.m < view.stopM;
+          s.dot.setRadius(coming ? 4 : 3);
+          var el = s.dot.getElement();
+          if (el) el.classList.toggle("coming", coming);
+        });
+        // How far along, in words: what the map already shows, said plainly.
+        setRouteNote(
+          toGo === 0 ? "Next stop is yours" : toGo + (toGo === 1 ? " stop" : " stops") + " before yours"
+        );
+      }
+
       function clearRoute() {
+        routeView = null;
         routeLayer.clearLayers();
         if (selected) {
           var row = rowOf(selected);
@@ -697,6 +725,7 @@
         var service = row.getAttribute("data-route-service");
         if (!service) {
           // No fitted line: the card alone, and nothing stale behind it.
+          routeView = null;
           routeLayer.clearLayers();
           setRouteNote("Route not available for this bus right now");
           return;
@@ -714,28 +743,32 @@
           var line = route.line;
           var end = line[line.length - 1][2];
           var common = { pane: "route", interactive: false, lineCap: "round", lineJoin: "round" };
-          // Covered, and beyond your stop: the same faint line.
-          L.polyline(stretch(line, 0, along), L.extend({ className: "route-done" }, common)).addTo(routeLayer);
+          // Beyond your stop: faint, and it never moves.
           L.polyline(stretch(line, stopM, end), L.extend({ className: "route-beyond" }, common)).addTo(routeLayer);
-          // Still to drive: bright, in the bus's own colour.
-          var ahead = stretch(line, along, stopM);
-          L.polyline(ahead, L.extend({ className: "route-ahead " + tier }, common)).addTo(routeLayer);
-          // Every stop on the line; the ones still to come stand out.
-          var toGo = 0;
-          route.stops.forEach(function (s) {
-            var coming = s[4] > along && s[4] < stopM;
-            if (coming) toGo++;
-            L.circleMarker([s[2], s[3]], {
-              pane: "route",
-              radius: coming ? 4 : 3,
-              className: coming ? "route-stop coming" : "route-stop",
-              interactive: false,
-            }).addTo(routeLayer);
-          });
-          // How far along, in words: what the map already shows, said plainly.
-          setRouteNote(
-            toGo === 0 ? "Next stop is yours" : toGo + (toGo === 1 ? " stop" : " stops") + " before yours"
-          );
+          // Covered (faint) and still to drive (bright, in the bus's own
+          // colour). placeRoute() sets where one ends and the other starts.
+          var view = {
+            marker: marker,
+            line: line,
+            stopM: stopM,
+            alongM: null,
+            toGo: null,
+            done: L.polyline([], L.extend({ className: "route-done" }, common)).addTo(routeLayer),
+            ahead: L.polyline([], L.extend({ className: "route-ahead " + tier }, common)).addTo(routeLayer),
+            stops: route.stops.map(function (s) {
+              return {
+                m: s[4],
+                dot: L.circleMarker([s[2], s[3]], {
+                  pane: "route", radius: 3, className: "route-stop", interactive: false,
+                }).addTo(routeLayer),
+              };
+            }),
+          };
+          routeView = view;
+          // From the pin when it is gliding, so the card agrees with what
+          // the map shows; from LTA's fix when it is not.
+          placeRoute(view, marker._glide ? Glide.pinAlong(stopM, marker._left) : along);
+          var ahead = view.ahead.getLatLngs();
           // On a tap, frame the bus and the road to your stop (not the whole
           // route, which can cross the island). Not on later polls, so the
           // map never moves while you are looking at it.
@@ -805,6 +838,10 @@
           // anchor() threads each new path through the pin, so this is always
           // a step along the road from where the pin already is.
           marker.setLatLng(Glide.pointAt(g.path, g.d0 - marker._left));
+        }
+        // The selected bus's route card keeps up with its pin.
+        if (routeView && routeView.marker === selected && selected._glide) {
+          placeRoute(routeView, Glide.pinAlong(routeView.stopM, selected._left));
         }
       }, 250);
 

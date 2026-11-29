@@ -161,7 +161,23 @@ var Glide = (function () {
     return Math.min(gapM * easeFactor(dtMs), (CATCHUP_MAX_MPS * Math.max(0, dtMs)) / 1000);
   }
 
+  // The route card (map.html) counts stops from the pin, not from LTA's last
+  // fix: a fix can be 20 s+ old, and the pin has glided on since. Both are
+  // in the route line's metres; leftM is the pin's road metres to your stop.
+
+  /** Where the pin is along the route line, kept between its start and your stop. */
+  function pinAlong(stopM, leftM) {
+    return Math.min(stopM, Math.max(0, stopM - leftM));
+  }
+
+  /** Stops strictly between the pin and your stop. */
+  function stopsToGo(stopsM, alongM, stopM) {
+    return stopsM.filter(function (m) { return m > alongM && m < stopM; }).length;
+  }
+
   return {
+    pinAlong: pinAlong,
+    stopsToGo: stopsToGo,
     HOLD_M: HOLD_M,
     LTA_LAG_S: LTA_LAG_S,
     MAX_FIX_AGE_S: MAX_FIX_AGE_S,
