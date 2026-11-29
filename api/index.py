@@ -841,6 +841,12 @@ async def request_services(api_key: str, stop_code: str) -> list[dict]:
     return response.json().get("Services", [])
 
 
+def failed(task: asyncio.Task) -> bool:
+    """True once a call has ended without an answer: an error, or cancelled."""
+    # cancelled() first: exception() raises on a cancelled task.
+    return task.done() and (task.cancelled() or task.exception() is not None)
+
+
 async def arrival_services(api_key: str, stop_code: str, now: datetime) -> list[dict]:
     """The stop's raw Services list, shared for ARRIVAL_TTL_SECONDS.
 
@@ -848,8 +854,16 @@ async def arrival_services(api_key: str, stop_code: str, now: datetime) -> list[
     """
     entry = _arrival_cache.get(stop_code)
     # A start time ahead of now (the clock stepped back) counts as stale, so
-    # it can't keep an old answer alive.
-    if entry and 0 <= (now - entry[0]).total_seconds() < ARRIVAL_TTL_SECONDS:
+    # it can't keep an old answer alive. A call that failed or was cancelled
+    # is never handed out: those already waiting share its failure (each
+    # would have failed alone anyway), and the next request asks LTA again.
+    # Checked here, at the lookup, so it holds even when nobody was left
+    # waiting to see the failure.
+    if (
+        entry
+        and 0 <= (now - entry[0]).total_seconds() < ARRIVAL_TTL_SECONDS
+        and not failed(entry[1])
+    ):
         task = entry[1]
     else:
         # Drop stale entries on every store, or the dict would keep one entry
@@ -860,19 +874,9 @@ async def arrival_services(api_key: str, stop_code: str, now: datetime) -> list[
                 del _arrival_cache[code]
         task = asyncio.create_task(request_services(api_key, stop_code))
         _arrival_cache[stop_code] = (now, task)
-    try:
-        # shield: if this one request is cancelled, only its wait ends. The
-        # shared call carries on for everyone else waiting on it.
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        # Don't keep a failure: those already waiting share it (each would
-        # have failed alone anyway), and the next request asks LTA again.
-        # Only remove it if a newer call hasn't replaced it already.
-        if _arrival_cache.get(stop_code, (None, None))[1] is task:
-            del _arrival_cache[stop_code]
-        raise
+    # shield: if this one request is cancelled, only its wait ends. The
+    # shared call carries on for everyone else waiting on it.
+    return await asyncio.shield(task)
 
 
 async def get_bus_arrival(
