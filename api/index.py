@@ -5,6 +5,7 @@ import json
 import math
 import os
 import pathlib
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx2
@@ -1156,6 +1157,25 @@ async def weather_in_time(now: datetime, place: tuple | None) -> dict | None:
         return None
 
 
+async def timed(awaitable) -> tuple[object, float]:
+    """(what awaitable returns, how many seconds it took)."""
+    started = time.perf_counter()
+    result = await awaitable
+    return result, time.perf_counter() - started
+
+
+def server_timing(**seconds: float) -> str:
+    """A Server-Timing header value: server_timing(arrivals=0.0123) gives
+    "arrivals;dur=12.3", in milliseconds, in the order given.
+
+    The browser shows these as bars under DevTools > Network > the request >
+    Timing, so a slow load says which part was slow. Durations only: nothing
+    about the stop or the phone goes in. On /map, arrivals and weather run side
+    by side, so they overlap rather than add up to the total.
+    """
+    return ", ".join(f"{name};dur={value * 1000:.1f}" for name, value in seconds.items())
+
+
 # Routes that call upstream are `async def`: FastAPI runs those on the event
 # loop, and each `await` on the network lets other requests run meanwhile.
 # Routes that only work in memory stay plain `def`, which FastAPI runs in a
@@ -1164,6 +1184,7 @@ async def weather_in_time(now: datetime, place: tuple | None) -> dict | None:
 @app.get("/", response_class=HTMLResponse)
 @app.get("/map", response_class=HTMLResponse)
 async def bus_map(request: Request):
+    started = time.perf_counter()
     now = datetime.now(SGT)
     # query_params has the same .get() as Flask's request.args, so map_context
     # reads ?stop= and ?stops= unchanged.
@@ -1173,14 +1194,14 @@ async def bus_map(request: Request):
     # has a position); regional without one. Worked out from the stop codes
     # alone, before any arrivals, so that both can be asked for at once.
     codes = view_codes(args)
-    await ensure_positions(codes)
+    _, positions_seconds = await timed(ensure_positions(codes))
     place = next((p for p in map(stop_position, codes) if p is not None), None)
-    context, weather = await asyncio.gather(
-        map_context(now, args), weather_in_time(now, place)
+    (context, arrivals_seconds), (weather, weather_seconds) = await asyncio.gather(
+        timed(map_context(now, args)), timed(weather_in_time(now, place))
     )
     # The request goes to the template too: the page reads its query string,
     # and url_for needs it to build the /static/... links.
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request,
         "map.html",
         {
@@ -1191,6 +1212,14 @@ async def bus_map(request: Request):
         },
         headers={"Cache-Control": "no-store"},
     )
+    # Set once the response exists: the template is rendered when it's built,
+    # so the total includes rendering.
+    response.headers["Server-Timing"] = server_timing(
+        arrivals=positions_seconds + arrivals_seconds,
+        weather=weather_seconds,
+        total=time.perf_counter() - started,
+    )
+    return response
 
 
 
@@ -1299,13 +1328,19 @@ def route_json(service: str = "", pattern: str = ""):
 async def map_list(request: Request):
     # The view rides in the query string rather than being stored: it belongs
     # to the tab you are looking at, not to the app.
+    started = time.perf_counter()
     now = datetime.now(SGT)
-    return templates.TemplateResponse(
+    context, arrivals_seconds = await timed(map_context(now, request.query_params))
+    response = templates.TemplateResponse(
         request,
         "_map_list.html",
-        await map_context(now, request.query_params),
+        context,
         headers={"Cache-Control": "no-store"},
     )
+    response.headers["Server-Timing"] = server_timing(
+        arrivals=arrivals_seconds, total=time.perf_counter() - started
+    )
+    return response
 
 
 @app.get("/debug", response_class=HTMLResponse)

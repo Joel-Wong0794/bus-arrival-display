@@ -110,6 +110,35 @@ elapsed, page = timed_map("/map?stop=84009")
 assert elapsed < 0.7, elapsed
 assert 'class="plate">10<' in page and 'class="wx"' in page
 
+
+def timings(response) -> dict[str, float]:
+    """Server-Timing "a;dur=1.5, b;dur=2.0" -> {"a": 1.5, "b": 2.0}, in order."""
+    parts = (p.split(";dur=") for p in response.headers["server-timing"].split(", "))
+    return {name: float(ms) for name, ms in parts}
+
+
+# Server-Timing says where a page's time went: arrivals and weather run side
+# by side, so each takes its 0.4 s but the total is one wait, not two.
+shown = timings(client.get("/map?stop=84009"))
+assert list(shown) == ["arrivals", "weather", "total"], shown
+assert shown["arrivals"] >= 400 and shown["weather"] >= 400, shown
+assert max(shown["arrivals"], shown["weather"]) <= shown["total"], shown
+assert shown["total"] < shown["arrivals"] + shown["weather"], shown
+
+# The 20 s poll has no weather to time.
+shown = timings(client.get("/map-list?stop=84009"))
+assert list(shown) == ["arrivals", "total"] and shown["total"] >= shown["arrivals"], shown
+
+# The start screen asks LTA nothing, and still says so.
+assert timings(client.get("/"))["arrivals"] < 50
+
+# Durations only, whatever the query string holds.
+import re  # noqa: E402
+
+header = client.get("/map?stop=84009&stops=11119,abc<script>").headers["server-timing"]
+assert re.fullmatch(r"[a-z]+;dur=\d+\.\d(, [a-z]+;dur=\d+\.\d)*", header), header
+assert index.server_timing(arrivals=0.0123, total=0.02) == "arrivals;dur=12.3, total;dur=20.0"
+
 # A slow NEA costs the page its weather chip, never its buses.
 index.get_bus_arrival, index.read_weather = fake_arrival, weather_after(5)
 elapsed, page = timed_map("/map?stop=84009")
