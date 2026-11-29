@@ -136,6 +136,32 @@ The first `/map` right after that deploy took 0.65 s (was 3.0 s cold), then
 0.37 s and 0.11 s. A true cold start after a long idle is still worth
 re-checking.
 
+**After Step 4, 29 Nov 2026.** Production (Flask, `main`) and the Step 4b preview (FastAPI, Steps 1–4) were measured back to back from the same browser, so both had the same network. Each row is 5 sequential warm runs, 1 s apart. TTFB comes from the browser's `PerformanceResourceTiming` and is shown as min–max (median).
+
+| Request | Production (Flask) | Preview (FastAPI) |
+|---|---|---|
+| `/map?stop=84009` | 67–119 ms (81) | 57–128 ms (64) |
+| `/map?stops=` six favourites | 137–268 ms (170) | 64–156 ms (83) |
+| `/map-list?stop=84009` (the 20 s refresh) | 68–90 ms (72) | 49–110 ms (55) |
+| `/map-list?stops=` six favourites | 140–202 ms (165) | 80–154 ms (126) |
+| `static/glide.js` | 24–52 ms (26), through the function | 24–41 ms (31), from the CDN |
+
+What the numbers show:
+- **Favourites are about twice as fast at the median.** The six stops' LTA calls now run side by side (Step 2), and within 10 s they are shared (Step 3).
+- **A single stop is a little faster at the median, and about the same at its worst.** The slow runs on the preview are the ones where the 10 s cache had expired and LTA was asked again.
+- **Static files take about the same time to start arriving.** The gain is elsewhere:
+  - They no longer wake the function: `x-vercel-id` has one hop instead of two.
+  - Phones keep them for an hour (`max-age=3600` instead of `max-age=0`), so a repeat visit doesn't ask for them at all.
+  - A page load is now 1 function call instead of 5.
+- **`Server-Timing` shows where server time goes:**
+  - **LTA dominates.** An LTA call takes 50–90 ms (`arrivals`).
+  - **A cached stop costs about 1 ms.** Six cached stops cost about 14 ms of Python.
+  - **Weather overlaps arrivals,** and rendering adds about 3 ms.
+  - **The rest of TTFB is network and Vercel**, roughly 50 ms.
+- **Cold start is still not measured.** The first request after the preview deployed had `total` = 87 ms. Vercel may already have warmed the function, so this isn't a true cold start. Loading the data files happens at import, before any request, so `Server-Timing` can't see it. Whether that load dominates is still open. It stays under *Later*.
+- **`/stops.json` doesn't need `s-maxage`.** The Step 0 note guessed it might. On the preview it shows `x-vercel-cache: HIT`.
+- **Function invocations per route** still need to be read from the Vercel dashboard.
+
 ### Step 1: Port to FastAPI, nothing else
 - `Flask(...)` → `FastAPI()`. `render_template` → `Jinja2Templates`. Static
   files mounted with `StaticFiles`.
