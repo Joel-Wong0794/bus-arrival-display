@@ -814,15 +814,23 @@ def stop_road(code: str) -> str | None:
     return BUS_STOPS.get(code, {}).get("road")
 
 
-async def get_bus_arrival(
-    api_key: str, stop_code: str, now: datetime
-) -> list[tuple[str, list[dict]]]:
-    """Returns [(service_no, [bus, ...]), ...] for a given bus stop.
+# How long one stop's LTA answer is shared (its "time to live"). LTA refreshes
+# Bus Arrival every 20 s, so this adds at most 10 s of age to data that is
+# already up to 20 s old. Countdowns are unaffected: what is kept is LTA's
+# arrival timestamps, and every request counts down from its own clock.
+ARRIVAL_TTL_SECONDS = 10
 
-    Each bus carries the floored ETA in minutes, the absolute arrival time as
-    epoch milliseconds so the browser can count it down between polls, and the
-    raw feed values for the debug view.
-    """
+# stop code -> (when the call started, the task making it). The task is kept,
+# not just its answer, so a request arriving while the call is still in flight
+# waits on that same call instead of starting another. That is what turns a
+# burst of page loads into one LTA call per stop. No lock is needed: the event
+# loop only switches requests at an await, and arrival_services looks and
+# stores without one in between.
+_arrival_cache: dict[str, tuple[datetime, asyncio.Task]] = {}
+
+
+async def request_services(api_key: str, stop_code: str) -> list[dict]:
+    """One Bus Arrival call: the stop's raw Services list from LTA."""
     response = await http_client.get(
         BUS_ARRIVAL_URL,
         headers={"AccountKey": api_key, "accept": "application/json"},
@@ -830,7 +838,54 @@ async def get_bus_arrival(
         timeout=10,
     )
     response.raise_for_status()
-    services = response.json().get("Services", [])
+    return response.json().get("Services", [])
+
+
+async def arrival_services(api_key: str, stop_code: str, now: datetime) -> list[dict]:
+    """The stop's raw Services list, shared for ARRIVAL_TTL_SECONDS.
+
+    The list is shared between requests: read it, never change it.
+    """
+    entry = _arrival_cache.get(stop_code)
+    # A start time ahead of now (the clock stepped back) counts as stale, so
+    # it can't keep an old answer alive.
+    if entry and 0 <= (now - entry[0]).total_seconds() < ARRIVAL_TTL_SECONDS:
+        task = entry[1]
+    else:
+        # Drop stale entries on every store, or the dict would keep one entry
+        # for every stop code ever asked for. A call still running is kept:
+        # someone is waiting on it.
+        for code, (started, old) in list(_arrival_cache.items()):
+            if old.done() and not 0 <= (now - started).total_seconds() < ARRIVAL_TTL_SECONDS:
+                del _arrival_cache[code]
+        task = asyncio.create_task(request_services(api_key, stop_code))
+        _arrival_cache[stop_code] = (now, task)
+    try:
+        # shield: if this one request is cancelled, only its wait ends. The
+        # shared call carries on for everyone else waiting on it.
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # Don't keep a failure: those already waiting share it (each would
+        # have failed alone anyway), and the next request asks LTA again.
+        # Only remove it if a newer call hasn't replaced it already.
+        if _arrival_cache.get(stop_code, (None, None))[1] is task:
+            del _arrival_cache[stop_code]
+        raise
+
+
+async def get_bus_arrival(
+    api_key: str, stop_code: str, now: datetime
+) -> list[tuple[str, list[dict]]]:
+    """Returns [(service_no, [bus, ...]), ...] for a given bus stop.
+
+    Each bus carries the floored ETA in minutes, the absolute arrival time as
+    epoch milliseconds so the browser can count it down between polls, and the
+    raw feed values for the debug view. LTA's answer may be shared from the
+    last 10 s (see arrival_services); the minutes are always worked out now.
+    """
+    services = await arrival_services(api_key, stop_code, now)
 
     results = []
     for service in services:
