@@ -14,8 +14,9 @@ A live bus map for Singapore. One page shows where the buses heading to your sto
 Phone / desktop browser
         │  HTML pages and htmx polling
         ▼
-Vercel serverless function
-        │  Flask routes, Jinja rendering, ETA and map processing
+Vercel serverless function              Vercel CDN
+        │  FastAPI routes (async),        └─ static/ (JS, CSS, weather icons)
+        │  Jinja rendering, ETA and map processing
         ├────────► LTA DataMall (arrivals and bus-stop data)
         ├────────► data.gov.sg (optional weather: 24-hour forecast,
         │                       2-hour area forecast, air temperature)
@@ -23,7 +24,7 @@ Vercel serverless function
 ```
 
 The browser handles presentation, saved favourites (in `localStorage`), and
-Leaflet map updates. Flask keeps API keys server-side, fetches and normalizes live data, and
+Leaflet map updates. The server keeps API keys server-side, fetches and normalizes live data, and
 returns complete pages or small HTML fragments. The application is stateless:
 configuration comes from environment variables, reference data is bundled as a
 static JSON file, favourites stay in each visitor's browser, and no database
@@ -31,10 +32,11 @@ is required.
 
 ## How the App Works
 
-The app is a stateless Flask application deployed as a Python serverless
-function on Vercel. `vercel.json` sends every request to `api/index.py`, while
-the Jinja templates, CSS, weather icons, and baked bus-stop lookup are bundled
-with the function. There is no database, background worker, or server-side
+The app is a stateless FastAPI (ASGI) application deployed as a Python
+serverless function on Vercel. `vercel.json` sends every request to
+`api/index.py` except `/static/...`: Vercel's CDN serves the JS, CSS and weather
+icons directly, cached for an hour. The Jinja templates and baked bus-stop
+lookup are bundled with the function. There is no database, background worker, or server-side
 session.
 
 ### Map and stop search
@@ -78,6 +80,13 @@ session.
   last good copy is reused if a feed fails. These are performance optimizations
   for warm Vercel instances; correctness does not depend on them surviving
   between requests.
+- Upstream calls run side by side on one shared `httpx2` client, with at most
+  20 connections open at a time, so a page costs its slowest call, not the sum.
+- Each stop's LTA answer is shared for 10 s, including between requests that
+  arrive at the same moment. LTA refreshes every 20 s, and countdowns are still
+  worked out from each request's own clock.
+- Weather gets 1.5 s; after that the page goes out without the weather chip.
+- Static files (`/static/...`) are cached for 1 hour by the CDN and the phone.
 - Dynamic responses use `Cache-Control: no-store` so a browser does
   not reuse stale arrival data.
 - A failed bus-stop request displays that stop as unavailable without hiding
@@ -92,9 +101,9 @@ session.
    - `API_KEY` — your DataMall key
    - `REFRESH_SECONDS` — poll interval (default 20, keep it ≥ 10)
    - `BUFFER_SECONDS` — safety margin in seconds (default 30; stacks with flooring, so anything under 1m30s shows "Arr")
-3. **Install**: `pip install -r requirements.txt`
-4. **Run locally**: `flask --app api/index run --debug`
-5. **Visit**: http://localhost:5000
+3. **Install**: `pip install -r requirements-dev.txt` (the app's requirements plus `uvicorn` to run it locally)
+4. **Run locally**: `uvicorn index:app --app-dir api --reload`
+5. **Visit**: http://localhost:8000
 
 ## Environment Variables
 
@@ -302,7 +311,7 @@ If you opened the site with no favourites saved, or tapped **Near me**, the firs
 
 **Privacy.** The position is sent once, as a `POST` body to the app's own `/nearest-stop`, which compares it against `data/bus_stops.json` and keeps nothing. It never goes into a URL, so it cannot end up in server logs or browser history; only the chosen stop code does. Later positions only move the dot and never leave the phone.
 
-Leaflet is loaded from a CDN; it is the only dependency beyond Flask, requests, python-dotenv and htmx. OneMap tiles require the SLA attribution that renders in the map's bottom-right corner — leave it in place.
+Leaflet is loaded from a CDN; it is the only dependency beyond FastAPI, httpx2, python-dotenv and htmx. OneMap tiles require the SLA attribution that renders in the map's bottom-right corner — leave it in place.
 
 ### Tap a stop
 
@@ -376,6 +385,8 @@ Visit `/debug?stop=<code>` (or `/debug` for the stops in `BUS_STOP_CODES`) to se
 
 **Use case**: if a countdown looks wildly off, check `Monitored` first. A `0` means DataMall estimated from the timetable, not a vehicle position — it can legitimately differ from a reference app by several minutes, and there's nothing we can do about it.
 
+**Where the time went.** `/map` and `/map-list` send a `Server-Timing` header. In the browser's DevTools, open Network, click the request, then *Timing*. `arrivals` is the LTA part (shared for 10 s per stop), `weather` is NEA, which runs alongside it, and `total` is the whole request, rendering included. The header holds durations only.
+
 ## Deploy to Vercel
 
 1. **Push to GitHub** (or connect the repo in Vercel for auto-deploy on push):
@@ -388,13 +399,13 @@ Visit `/debug?stop=<code>` (or `/debug` for the stops in `BUS_STOP_CODES`) to se
    ```
 2. **In Vercel**: Import the repo, set environment variables (`API_KEY`, and optionally `REFRESH_SECONDS`, `BUFFER_SECONDS`, `MAP_WINDOW_MINUTES` and the weather settings), deploy.
 
-**Root Directory must be set to the repo root** so Vercel finds `api/index.py`. `vercel.json` uses an explicit `@vercel/python` build rather than auto-detection, so the function is built reliably and `templates/` and `static/` are bundled with it.
+**Root Directory must be set to the repo root** so Vercel finds `api/index.py`. `vercel.json` uses an explicit `@vercel/python` build rather than auto-detection, so the function is built reliably and `templates/`, `static/` and `data/` are bundled with it. A second build, `@vercel/static`, publishes `static/` to the CDN, and a route sends `/static/...` there with a 1 hour cache. The function keeps its own copy so that `uvicorn` serves the files locally.
 
 Note: `.env` is gitignored — set env vars in the Vercel dashboard, not the file, so you don't commit secrets: the repo is public.
 
 ## Testing
 
-No formal test suite. To verify the timing logic works:
+Self-checks, no test framework: each `scripts/test_*` file is plain asserts and prints "all checks passed". To verify the app works:
 
 1. Hit `/debug?stop=<code>` and check that the float minutes in "Exact minutes" match the `EstimatedArrival` timestamp minus the server's current time.
 2. Run `python scripts/test_map_views.py` — the start, stop and favourites views, `?stops=` parsing, and the empty-window message, against a canned DataMall answer.
@@ -414,5 +425,7 @@ No formal test suite. To verify the timing logic works:
 16. Run `python scripts/test_local_weather.py` — nearest area and station, a silent station skipped, and each fallback.
 17. Open `/map?stop=<a stop in the east>` and `/map?stop=<one in the north>`: each header should name a different nearby area (`Bedok · …`, `Woodlands · …`).
 18. Run `python scripts/test_stops_json.py` — the stop list's shape, its day-long caching, and that it matches the search box's lookup.
-20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it.
 19. On `/map`, tap a stop sign: the popup should name it, and **Show buses here** should open that stop. Zoom out past 15 and the signs should go.
+20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it.
+21. Run `python scripts/test_upstream.py` — the real request code against canned replies: the 10 s per-stop cache, failures and cancellations, and the 20-connection cap.
+22. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.

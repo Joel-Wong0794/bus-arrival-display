@@ -4,13 +4,16 @@ is replaced with a canned answer.
 Run: python scripts/test_map_views.py
 """
 
+import asyncio
 import os
 import pathlib
 import sys
+import time
 
 os.environ.setdefault("API_KEY", "test")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import index  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 # ?stops= parsing: valid five-digit codes, no repeats, in order, capped.
 assert index.valid_stop_codes("84009, 11119,84009,abc,1234,") == ["84009", "11119"]
@@ -21,7 +24,7 @@ assert len(index.valid_stop_codes(codes)) == index.MAX_FAVOURITES
 calls = []
 
 
-def fake_arrival(api_key, code, now):
+async def fake_arrival(api_key, code, now):
     calls.append(code)
     minutes = {"84009": 2, "11119": 9}.get(code)
     if minutes is None:
@@ -34,13 +37,24 @@ def fake_arrival(api_key, code, now):
     return [("10" if code == "84009" else "20", [bus])]
 
 
+async def no_weather(now, place=None):
+    return None
+
+
+async def fair_weather(now, place=None):
+    return {
+        "text": "Fair", "icon": "clear-day", "area": None, "now": None, "low": 25,
+        "high": 34, "region": "west", "period": "", "outlook": "",
+    }
+
+
 index.get_bus_arrival = fake_arrival
-index.read_weather = lambda now, place=None: None
-client = index.app.test_client()
+index.read_weather = no_weather
+client = TestClient(index.app)
 
 # Start screen: no stop asked for, so no DataMall call and no bus list poll.
 calls.clear()
-page = client.get("/").get_data(as_text=True)
+page = client.get("/").text
 assert calls == [], calls
 assert 'data-mode="start"' in page and 'id="start"' in page
 assert "hx-get=\"/map-list" not in page
@@ -50,32 +64,136 @@ assert client.get("/map").status_code == 200
 hits = [h for h in index.search_stops("blk 402") if h["name"] == "Blk 402"]
 assert len(hits) >= 2 and all(h["road"] for h in hits), hits
 assert len({h["road"] for h in hits}) == len(hits), hits
-results = client.get("/stops?q=blk%20402").get_data(as_text=True)
+results = client.get("/stops?q=blk%20402").text
 assert results.count('class="stop-result-road"') >= 2
 assert index.search_stops("bt batok rd"), "a road name should find its stops"
 
 # One stop: everything running there.
-page = client.get("/map?stop=84009").get_data(as_text=True)
+page = client.get("/map?stop=84009").text
 assert 'data-mode="stop"' in page and 'id="star"' in page
 assert 'class="eyebrow-road"> · ' + index.stop_road("84009") in page
 assert 'class="plate">10<' in page and "Next buses" in page
 
+# Asset URLs stay relative, exactly as Flask wrote them: an absolute http://
+# URL would be blocked as mixed content on the https site.
+assert 'src="/static/glide.js"' in page and 'href="/static/map.css"' in page
+# The 20 s poll asks for the same view the page shows.
+assert 'hx-get="/map-list?stop=84009"' in page
+
+# The weather icon is a static file too, in a subfolder.
+index.read_weather = fair_weather
+assert 'src="/static/weather/clear-day.svg"' in client.get("/map?stop=84009").text
+index.read_weather = no_weather
+
+
+def timed_map(path: str) -> tuple[float, str]:
+    started = time.perf_counter()
+    text = client.get(path).text
+    return time.perf_counter() - started, text
+
+
+async def slow_arrival(api_key, code, now):
+    await asyncio.sleep(0.4)
+    return await fake_arrival(api_key, code, now)
+
+
+def weather_after(seconds: float):
+    async def slow_weather(now, place=None):
+        await asyncio.sleep(seconds)
+        return await fair_weather(now, place)
+    return slow_weather
+
+
+# Arrivals and weather are asked together: two 0.4 s waits cost one, not two.
+index.get_bus_arrival, index.read_weather = slow_arrival, weather_after(0.4)
+elapsed, page = timed_map("/map?stop=84009")
+assert elapsed < 0.7, elapsed
+assert 'class="plate">10<' in page and 'class="wx"' in page
+
+
+def timings(response) -> dict[str, float]:
+    """Server-Timing "a;dur=1.5, b;dur=2.0" -> {"a": 1.5, "b": 2.0}, in order."""
+    parts = (p.split(";dur=") for p in response.headers["server-timing"].split(", "))
+    return {name: float(ms) for name, ms in parts}
+
+
+# Server-Timing says where a page's time went: arrivals and weather run side
+# by side, so each takes its 0.4 s but the total is one wait, not two.
+shown = timings(client.get("/map?stop=84009"))
+assert list(shown) == ["arrivals", "weather", "total"], shown
+assert shown["arrivals"] >= 400 and shown["weather"] >= 400, shown
+assert max(shown["arrivals"], shown["weather"]) <= shown["total"], shown
+assert shown["total"] < shown["arrivals"] + shown["weather"], shown
+
+# The 20 s poll has no weather to time.
+shown = timings(client.get("/map-list?stop=84009"))
+assert list(shown) == ["arrivals", "total"] and shown["total"] >= shown["arrivals"], shown
+
+# The start screen asks LTA nothing, and still says so.
+assert timings(client.get("/"))["arrivals"] < 50
+
+# Durations only, whatever the query string holds.
+import re  # noqa: E402
+
+header = client.get("/map?stop=84009&stops=11119,abc<script>").headers["server-timing"]
+assert re.fullmatch(r"[a-z]+;dur=\d+\.\d(, [a-z]+;dur=\d+\.\d)*", header), header
+assert index.server_timing(arrivals=0.0123, total=0.02) == "arrivals;dur=12.3, total;dur=20.0"
+
+# A slow NEA costs the page its weather chip, never its buses.
+index.get_bus_arrival, index.read_weather = fake_arrival, weather_after(5)
+elapsed, page = timed_map("/map?stop=84009")
+assert elapsed < index.WEATHER_BUDGET_SECONDS + 0.5, elapsed
+assert 'class="plate">10<' in page and 'class="wx"' not in page
+
+# The weather is taken where the map looks: the stop, else the first favourite.
+places = []
+
+
+async def record_place(now, place=None):
+    places.append(place)
+    return None
+
+
+index.read_weather = record_place
+for path, expected in [
+    ("/map?stop=84009", index.stop_position("84009")),
+    ("/map?stops=11119,84009", index.stop_position("11119")),
+    ("/map?stop=84009&stops=11119", index.stop_position("84009")),
+    ("/", None),
+]:
+    assert expected is not None or path == "/", "the check needs baked positions"
+    places.clear()
+    client.get(path)
+    assert places == [expected], (path, places, expected)
+index.read_weather = no_weather
+
+# Static files: same paths, subfolders included, nothing outside static/.
+assert client.get("/static/glide.js").status_code == 200
+assert client.get("/static/weather/clear-day.svg").status_code == 200
+# Encoded on purpose: the test client would tidy a literal "/static/../" into
+# "/api/..." before sending, so the static handler would never see it.
+assert client.get("/static/%2e%2e/api/index.py").status_code == 404
+
+# Autoescaping is still on: the search box echoes what was typed.
+echoed = client.get("/stops?q=%3Cb%3Ezz").text
+assert "&lt;b&gt;zz" in echoed and "<b>zz" not in echoed
+
 # Favourites: both stops fetched, the 9-minute bus moves to "next up".
 calls.clear()
-page = client.get("/map?stops=84009,11119").get_data(as_text=True)
+page = client.get("/map?stops=84009,11119").text
 assert sorted(calls) == ["11119", "84009"], calls
 assert 'data-mode="favourites"' in page and "2 saved stops" in page
 assert 'class="plate">10<' in page and 'class="plate">20<' not in page
 assert "After that:" in page and "<strong>20</strong> in 9 min" in page
 
 # Nothing within the window: the list and the map pill both say what is next.
-listing = client.get("/map-list?stops=11119").get_data(as_text=True)
+listing = client.get("/map-list?stops=11119").text
 assert "Nothing due in the next" in listing
 assert 'data-status="Nothing in 5 min · next 20 in 9 min"' in listing
 
 # ?stop= wins over ?stops=, and junk falls back to the start screen.
-assert 'data-mode="stop"' in client.get("/map?stop=84009&stops=11119").get_data(as_text=True)
-assert 'data-mode="start"' in client.get("/map?stop=nope&stops=x").get_data(as_text=True)
+assert 'data-mode="stop"' in client.get("/map?stop=84009&stops=11119").text
+assert 'data-mode="start"' in client.get("/map?stop=nope&stops=x").text
 
 # The old dashboard is gone; the debug view takes one stop.
 assert client.get("/arrivals").status_code == 404

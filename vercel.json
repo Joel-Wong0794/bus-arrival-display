@@ -5,7 +5,15 @@
       "src": "api/index.py",
       "use": "@vercel/python",
       "config": { "includeFiles": ["templates/**", "static/**", "data/**"] }
-    }
+    },
+    { "src": "static/**", "use": "@vercel/static" }
   ],
-  "routes": [{ "src": "/(.*)", "dest": "api/index.py" }]
+  "routes": [
+    {
+      "src": "/static/(.*)",
+      "headers": { "Cache-Control": "public, max-age=3600" },
+      "dest": "/static/$1"
+    },
+    { "src": "/(.*)", "dest": "api/index.py" }
+  ]
 }
