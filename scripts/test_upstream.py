@@ -223,6 +223,35 @@ async def cache_checks() -> None:
     assert [s for s, _ in services] == ["10"], services
     assert leaver.cancelled() and calls_to("/BusArrival") == 1
 
+    # A failure nobody stayed to see still isn't kept: the only waiter leaves,
+    # then the call fails, and the next request asks LTA again.
+    fresh()
+    delay["seconds"] = 0.1
+    leaver = asyncio.create_task(index.get_bus_arrival(key, BROKEN_CODE, NOW))
+    await asyncio.sleep(0.02)
+    leaver.cancel()
+    await asyncio.sleep(0.2)  # the shared call fails with no one waiting
+    try:
+        await index.get_bus_arrival(key, BROKEN_CODE, NOW)
+    except httpx2.HTTPStatusError:
+        pass
+    assert calls_to("/BusArrival") == 2, "the orphaned failure was served from the cache"
+
+    # A cancelled call isn't handed out either: the next request gets buses,
+    # not a CancelledError that fetch_stops would let take down the page.
+    fresh()
+    delay["seconds"] = 0.1
+    waiter = asyncio.create_task(index.get_bus_arrival(key, OK_CODE, NOW))
+    await asyncio.sleep(0.02)
+    index._arrival_cache[OK_CODE][1].cancel()  # e.g. the loop shutting down
+    try:
+        await waiter
+    except asyncio.CancelledError:
+        pass
+    services = await index.get_bus_arrival(key, OK_CODE, NOW)
+    assert [s for s, _ in services] == ["10"], services
+    assert calls_to("/BusArrival") == 2, calls_to("/BusArrival")
+
     # The cache stays small: storing a new entry drops the expired ones...
     fresh()
     await index.get_bus_arrival(key, OK_CODE, NOW)
