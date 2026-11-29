@@ -71,6 +71,7 @@ def calls_to(suffix: str) -> int:
 
 async def checks() -> None:
     # Arrivals: the key and stop code go upstream, the reply is parsed.
+    index._arrival_cache.clear()  # each block below needs a real call, not a cached one
     seen.clear()
     services = await index.get_bus_arrival(index.API_KEY, OK_CODE, NOW)
     assert seen[0].headers["AccountKey"] == index.API_KEY, seen[0].headers
@@ -78,12 +79,18 @@ async def checks() -> None:
     assert [s for s, _ in services] == ["10"] and len(services[0][1]) == 1, services
 
     # Stops are fetched side by side: three 0.3 s calls in well under 0.9 s.
+    # Three different stops, so the cache can't turn them into one call.
+    index._arrival_cache.clear()
+    seen.clear()
     delay["seconds"] = 0.3
     started = time.perf_counter()
-    await index.fetch_stops(NOW, [(OK_CODE, "A"), (OK_CODE, "B"), (OK_CODE, "C")])
+    await index.fetch_stops(
+        NOW, [(OK_CODE, "A"), (UNKNOWN_CODE, "B"), (WRONG_ROW_CODE, "C")]
+    )
     elapsed = time.perf_counter() - started
     delay["seconds"] = 0.0
     assert elapsed < 0.6, elapsed
+    assert calls_to("/BusArrival") == 3
 
     # One stop failing, or answering with something that isn't JSON, marks
     # only that stop; every stop comes back, in the order asked for.
@@ -95,6 +102,7 @@ async def checks() -> None:
     assert rows[0]["services"] and rows[1]["services"] == [] == rows[2]["services"], rows
 
     # A moved endpoint is followed, as requests did, rather than failing.
+    index._arrival_cache.clear()
     index.BUS_ARRIVAL_URL = "https://datamall2.mytransport.sg/moved"
     try:
         services = await index.get_bus_arrival(index.API_KEY, OK_CODE, NOW)
@@ -131,6 +139,119 @@ async def checks() -> None:
 
 
 asyncio.run(checks())
+
+
+def fresh() -> None:
+    """Each cache check starts from an empty cache and an empty call log."""
+    index._arrival_cache.clear()
+    seen.clear()
+    delay["seconds"] = 0.0
+
+
+async def cache_checks() -> None:
+    key = index.API_KEY
+    later = lambda seconds: NOW + timedelta(seconds=seconds)  # noqa: E731
+
+    # Reused within the TTL, asked again after it.
+    fresh()
+    for seconds in (0, 7, 9.9):
+        await index.get_bus_arrival(key, OK_CODE, later(seconds))
+    assert calls_to("/BusArrival") == 1, "inside 10 s, one LTA call"
+    await index.get_bus_arrival(key, OK_CODE, later(10))
+    assert calls_to("/BusArrival") == 2, "at 10 s the answer is stale"
+
+    # Countdowns stay live: the cached answer holds LTA's timestamps, and each
+    # request counts down from its own clock.
+    fresh()
+    first = (await index.get_bus_arrival(key, OK_CODE, NOW))[0][1][0]
+    second = (await index.get_bus_arrival(key, OK_CODE, later(5)))[0][1][0]
+    assert abs(first["exact_minutes"] - second["exact_minutes"] - 5 / 60) < 1e-9
+    assert calls_to("/BusArrival") == 1, "both reads from one call"
+    # The bus is 5 min out at NOW; with the 30 s buffer, "4 min" becomes
+    # "3 min" 30 s later. Two reads 6 s apart, either side of that, one call.
+    fresh()
+    before = (await index.get_bus_arrival(key, OK_CODE, later(25)))[0][1][0]
+    after = (await index.get_bus_arrival(key, OK_CODE, later(31)))[0][1][0]
+    assert (before["minutes"], after["minutes"]) == (4, 3), (before, after)
+    assert calls_to("/BusArrival") == 1, "the minute steps down on a cached answer"
+
+    # Simultaneous requests share one call; different stops each get their own.
+    fresh()
+    delay["seconds"] = 0.2
+    answers = await asyncio.gather(
+        *(index.get_bus_arrival(key, OK_CODE, NOW) for _ in range(10))
+    )
+    assert calls_to("/BusArrival") == 1, calls_to("/BusArrival")
+    assert all([s for s, _ in a] == ["10"] for a in answers), answers
+    fresh()
+    delay["seconds"] = 0.2
+    await asyncio.gather(
+        *(index.get_bus_arrival(key, c, NOW)
+          for c in (OK_CODE, UNKNOWN_CODE, WRONG_ROW_CODE, "55555"))
+    )
+    assert calls_to("/BusArrival") == 4, "one call per stop"
+
+    # Failures aren't kept: the next request, even at the same moment, asks again.
+    for code, error in ((BROKEN_CODE, httpx2.HTTPStatusError), (NOT_JSON_CODE, ValueError)):
+        fresh()
+        for _ in range(2):
+            try:
+                await index.get_bus_arrival(key, code, NOW)
+            except error:
+                pass
+            else:
+                raise AssertionError(f"{code} should raise {error.__name__}")
+        assert calls_to("/BusArrival") == 2, (code, calls_to("/BusArrival"))
+
+    # One failure goes to the requests already waiting on it, as "Unavailable".
+    fresh()
+    delay["seconds"] = 0.1
+    pages = await asyncio.gather(
+        *(index.fetch_stops(NOW, [(BROKEN_CODE, "A")]) for _ in range(3))
+    )
+    assert calls_to("/BusArrival") == 1, calls_to("/BusArrival")
+    assert [rows[0]["error"] for rows in pages] == ["Unavailable"] * 3, pages
+
+    # A cancelled waiter doesn't cancel the call the others are waiting on.
+    fresh()
+    delay["seconds"] = 0.2
+    leaver = asyncio.create_task(index.get_bus_arrival(key, OK_CODE, NOW))
+    stayer = asyncio.create_task(index.get_bus_arrival(key, OK_CODE, NOW))
+    await asyncio.sleep(0.05)
+    leaver.cancel()
+    services = await stayer
+    assert [s for s, _ in services] == ["10"], services
+    assert leaver.cancelled() and calls_to("/BusArrival") == 1
+
+    # The cache stays small: storing a new entry drops the expired ones...
+    fresh()
+    await index.get_bus_arrival(key, OK_CODE, NOW)
+    await index.get_bus_arrival(key, UNKNOWN_CODE, later(11))
+    assert OK_CODE not in index._arrival_cache, list(index._arrival_cache)
+    # ...but never one whose call is still running.
+    delay["seconds"] = 0.3
+    slow = asyncio.create_task(index.get_bus_arrival(key, WRONG_ROW_CODE, later(11)))
+    await asyncio.sleep(0.05)
+    newer = asyncio.create_task(index.get_bus_arrival(key, "55555", later(30)))
+    await asyncio.sleep(0.05)
+    assert WRONG_ROW_CODE in index._arrival_cache, list(index._arrival_cache)
+    assert UNKNOWN_CODE not in index._arrival_cache, list(index._arrival_cache)
+    await asyncio.gather(slow, newer)
+
+    # A clock that steps back counts as expired, so it can't pin an old answer.
+    fresh()
+    await index.get_bus_arrival(key, OK_CODE, NOW)
+    await index.get_bus_arrival(key, OK_CODE, later(-5))
+    assert calls_to("/BusArrival") == 2, calls_to("/BusArrival")
+
+    # The key is the stop alone: nothing else goes into the request.
+    assert all(
+        list(r.url.params) == ["BusStopCode"] for r in seen if r.url.path.endswith("/BusArrival")
+    ), [r.url for r in seen]
+    fresh()
+
+
+asyncio.run(cache_checks())
 
 # Through the routes: an answer that isn't JSON leaves the page standing.
 client = TestClient(index.app)  # no `with`: lifespan stays off, the fake client stays
