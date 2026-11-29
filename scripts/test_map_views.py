@@ -75,14 +75,31 @@ assert 'class="eyebrow-road"> · ' + index.stop_road("84009") in page
 assert 'class="plate">10<' in page and "Next buses" in page
 
 # Asset URLs stay relative, exactly as Flask wrote them: an absolute http://
-# URL would be blocked as mixed content on the https site.
-assert 'src="/static/glide.js"' in page and 'href="/static/map.css"' in page
+# URL would be blocked as mixed content on the https site. Each carries a
+# version from the file's own bytes: phones cache static files for an hour,
+# so a deploy that changes one must change its URL, or a phone runs the new
+# page against the old script.
+import hashlib  # noqa: E402
+
+STATIC = pathlib.Path(index.ROOT) / "static"
+
+
+def versioned(path: str) -> str:
+    return f"/static/{path}?v=" + hashlib.sha256((STATIC / path).read_bytes()).hexdigest()[:10]
+
+
+for name in ("glide.js", "accuracy.js", "favourites.js"):
+    assert f'src="{versioned(name)}"' in page, name
+assert f'href="{versioned("map.css")}"' in page
+assert index.static_url("glide.js") == versioned("glide.js")
+# A file that isn't there still gets its plain URL (a 404), not a crash.
+assert index.static_url("weather/no-such-icon.svg") == "/static/weather/no-such-icon.svg"
 # The 20 s poll asks for the same view the page shows.
 assert 'hx-get="/map-list?stop=84009"' in page
 
 # The weather icon is a static file too, in a subfolder.
 index.read_weather = fair_weather
-assert 'src="/static/weather/clear-day.svg"' in client.get("/map?stop=84009").text
+assert f'src="{versioned("weather/clear-day.svg")}"' in client.get("/map?stop=84009").text
 index.read_weather = no_weather
 
 

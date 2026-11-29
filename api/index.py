@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import functools
+import hashlib
 import json
 import math
 import os
@@ -67,6 +68,29 @@ templates = Jinja2Templates(directory=ROOT / "templates")
 # Serves static/ at the same /static/... URLs Flask did. Named "static" so the
 # templates can still build those URLs with url_for('static', ...).
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+
+@functools.cache
+def static_url(path: str) -> str:
+    """/static/<path>?v=<hash of the file>, for links in the templates.
+
+    Vercel's CDN tells phones to keep static files for an hour (vercel.json).
+    Without a version, a deploy that changes map.html and glide.js together
+    could pair the new page with a phone's cached old script. The hash comes
+    from the file's bytes, so the URL changes exactly when the file does.
+    Cached per process: files don't change while a deploy is running.
+
+    Relative on purpose, like Flask's: an absolute http:// URL would be
+    blocked as mixed content on the https site.
+    """
+    file = ROOT / "static" / path
+    if not file.is_file():
+        return f"/static/{path}"  # a plain 404, as before, not a crashed page
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()[:10]
+    return f"/static/{path}?v={digest}"
+
+
+templates.env.globals["static_url"] = static_url
 
 # LTA DataMall v3 bus arrival endpoint
 BUS_ARRIVAL_URL = "https://datamall2.mytransport.sg/ltaodataservice/v3/BusArrival"
