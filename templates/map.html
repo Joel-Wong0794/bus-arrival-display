@@ -476,18 +476,22 @@
 
         marker._glide = { path: path, from: fix, stop: stop, d0: d0, t0: t0, tA: arrival, cap: cap };
 
-        // Ring on the road where this fix put the bus; the tick draws the
-        // grey line from it to the pin. Made once, then moved on each fix.
-        var ringAt = Glide.pointAt(path, 0);
-        if (!marker._trail) {
-          var quiet = { pane: "trail", interactive: false };
-          marker._trail = L.polyline([], L.extend({ className: "glide-trail", lineCap: "round" }, quiet)).addTo(map);
-          marker._fixRing = L.circleMarker(ringAt, L.extend({ radius: 4, className: "glide-fix" }, quiet)).addTo(map);
+        // The selected bus's ring moves to where this fix put it; the tick
+        // restarts the grey line from there.
+        if (marker._trail) {
+          marker._fixRing.setLatLng(Glide.pointAt(path, 0));
           marker._trailM = null;
-        } else {
-          marker._fixRing.setLatLng(ringAt);
-          marker._trailM = null; // the line restarts from the new ring
         }
+      }
+
+      // The ring and grey line show on the selected bus only: one trail per
+      // pin cluttered the map. Made by the tick when a bus is selected.
+      function addTrail(marker) {
+        var quiet = { pane: "trail", interactive: false };
+        marker._trail = L.polyline([], L.extend({ className: "glide-trail", lineCap: "round" }, quiet)).addTo(map);
+        marker._fixRing = L.circleMarker(Glide.pointAt(marker._glide.path, 0),
+          L.extend({ radius: 4, className: "glide-fix" }, quiet)).addTo(map);
+        marker._trailM = null;
       }
 
       function dropTrail(marker) {
@@ -906,9 +910,14 @@
           // anchor() threads each new path through the pin, so this is always
           // a step along the road from where the pin already is.
           marker.setLatLng(Glide.pointAt(g.path, g.d0 - marker._left));
-          // Grey line from the fix's ring to the pin: the guessed stretch. A
-          // pin at or behind its fix has none. Under a metre of change since
-          // last time: nothing on screen would move.
+          // Grey line from the fix's ring to the pin: the guessed stretch,
+          // for the selected bus only. A pin at or behind its fix has none.
+          // Under a metre of change since last time: nothing would move.
+          if (marker !== selected) {
+            dropTrail(marker);
+            continue;
+          }
+          if (!marker._trail) addTrail(marker);
           var trailM = g.d0 - marker._left;
           if (marker._trailM === null || Math.abs(trailM - marker._trailM) >= 1) {
             marker._trailM = trailM;
