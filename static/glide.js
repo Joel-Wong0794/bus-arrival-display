@@ -106,9 +106,24 @@ var Glide = (function () {
   var REVISE_S = 1;
 
   // A pin up to this far ahead of the new estimate waits for it instead of
-  // reversing: a few metres of backwards twitch reads as a glitch. Further
-  // ahead than this, the pin really is wrong and slides back.
-  var HOLD_AHEAD_M = 50;
+  // reversing: a backwards slide reads as a glitch. Matches GLIDE_LEASH_M, so
+  // a pin that glided its full leash past a dwelling bus waits for the bus
+  // rather than sliding back. Further ahead than this, the pin really is
+  // wrong and slides back.
+  var HOLD_AHEAD_M = 100;
+
+  // The pin may glide at most this far past where the latest fix puts the bus.
+  // Buses stop and go, and a fix only changes every ~40 s, so a pin gliding
+  // blind past a dwelling bus was pulled back by the next fix. Measured live
+  // (30 Nov 2026): 39% of fresh fixes slid the pin backwards, 50% within
+  // 800 m of the stop, where buses crawl and an already-due ETA runs the glide
+  // at the 60 km/h cap. Slowing the pace or using measured speed barely
+  // helped; replaying the data with a 100 m leash and a 100 m hold gave 0%
+  // back-slides. Cost: a cruising pin falls further behind and jumps ~105 m
+  // forward on the next fix (vs ~80 m). Not a hard guarantee: the leash is
+  // measured from the previous fix, so rarely, when LTA's ETA lengthens and the
+  // new estimate lands behind the old, a short slide back remains.
+  var GLIDE_LEASH_M = 100;
 
   /**
    * What to do with the visible pin when a fresh fix arrives.
@@ -211,9 +226,13 @@ var Glide = (function () {
    * 28 Nov 2026: riders saw their own bus drawn behind them). Aiming CATCHUP_S
    * ahead cancels that exactly, so a cruising pin sits on the shadow. When
    * the shadow stops (the hold short of the stop), the aim stops with it.
+   *
+   * maxM (optional) caps the result: map.html passes the fix's metres plus
+   * GLIDE_LEASH_M, so the pin never glides further than that past the fix.
    */
-  function aimTravelled(d0, t0, tA, now) {
-    return shadowTravelled(d0, t0, tA, now + CATCHUP_S * 1000);
+  function aimTravelled(d0, t0, tA, now, maxM) {
+    var m = shadowTravelled(d0, t0, tA, now + CATCHUP_S * 1000);
+    return typeof maxM === "number" ? Math.min(m, maxM) : m;
   }
 
   /** Share of the pin-to-shadow gap to close in a tick lasting dtMs. */
@@ -262,6 +281,7 @@ var Glide = (function () {
     onNewFix: onNewFix,
     REVISE_S: REVISE_S,
     HOLD_AHEAD_M: HOLD_AHEAD_M,
+    GLIDE_LEASH_M: GLIDE_LEASH_M,
     reviseStep: reviseStep,
     pointAt: pointAt,
     PIN_ON_PATH_M: PIN_ON_PATH_M,

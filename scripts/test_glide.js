@@ -35,7 +35,9 @@ assert.equal(Glide.onNewFix(5), "revise");
 assert.equal(Glide.onNewFix(0), "hold");
 assert.equal(Glide.onNewFix(-30), "hold"); // a little ahead: wait for it
 assert.equal(Glide.onNewFix(-Glide.HOLD_AHEAD_M), "hold");
-assert.equal(Glide.onNewFix(-100), "revise"); // well ahead: slide back
+assert.equal(Glide.HOLD_AHEAD_M, 100);
+assert.equal(Glide.onNewFix(-100), "hold"); // the leash's full length: still wait
+assert.equal(Glide.onNewFix(-101), "revise"); // well ahead: slide back
 assert.equal(Glide.onNewFix(-700), "snap"); // e.g. rank shift to the next bus
 assert.equal(Glide.onNewFix(2000), "snap"); // e.g. phone slept through polls
 
@@ -148,6 +150,34 @@ assert.equal(Glide.shadowTravelled(600, seenAt - 15_000, s(120), seenAt), 75);
 }
 // While the shadow holds short of the stop, the aim holds with it.
 assert.equal(Glide.aimTravelled(600, T0, s(120), s(110)), 600 - Glide.HOLD_M);
+
+// The leash: aimTravelled never exceeds maxM when given one.
+assert.equal(Glide.GLIDE_LEASH_M, 100);
+{
+  const uncapped = Glide.aimTravelled(2000, T0, s(200), s(60));
+  assert.ok(uncapped > 300, `uncapped aim ${uncapped}`);
+  assert.equal(Glide.aimTravelled(2000, T0, s(200), s(60), 250), 250); // over the cap: the cap
+  assert.equal(Glide.aimTravelled(2000, T0, s(200), s(60), 5000), uncapped); // under: unchanged
+  assert.equal(Glide.aimTravelled(2000, T0, s(200), s(60), undefined), uncapped); // omitted: unchanged
+}
+
+// The guarantee: a bus that never moves again. The fix put it L m along at
+// anchor; the pace is "due now" so the uncapped aim runs away at 60 km/h.
+// With the leash the pin stops GLIDE_LEASH_M past the fix's estimate, so the
+// next fix (same spot) finds it at most that far ahead: "hold", not a slide.
+{
+  const d0 = 3000, tA = s(-5); // ETA already due
+  const L = Glide.shadowTravelled(d0, T0, tA, s(0)); // where the fix puts the bus now
+  const cap = L + Glide.GLIDE_LEASH_M;
+  assert.ok(Glide.aimTravelled(d0, T0, tA, s(60)) > cap + 500, "uncapped aim is far beyond");
+  let travelled = L;
+  for (let now = s(0.25); now <= s(60); now += 250) {
+    travelled += Glide.easeStep(Glide.aimTravelled(d0, T0, tA, now, cap) - travelled, 250);
+    assert.ok(travelled <= cap + 1e-9, `pin passed its cap: ${travelled} > ${cap}`);
+  }
+  assert.ok(travelled > cap - 1, `pin should reach the cap, got ${travelled}`);
+  assert.equal(Glide.onNewFix(L - travelled), "hold"); // gap to a bus that did not move
+}
 
 // The route card follows the pin, not the last fix. Route metres: your stop
 // at 1000, stops on the way at 200, 400, 600, 800.
