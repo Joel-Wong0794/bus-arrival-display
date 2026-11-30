@@ -237,7 +237,7 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 | Speed ceiling | 60 km/h | An "Arr" ETA for a bus 1 km out must not fling the pin across the map |
 | Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA says the bus is due (its own time, not the tile's buffered "Arr"), the pin pulls in |
 | Revise on each fix | ~1 s slide to where the fix puts the bus now | The fix is the truth; gliding only fills the 20 s between fixes |
-| Hold, don't reverse | pin ≤ 50 m ahead of the new estimate | Waits for it rather than twitching back |
+| Hold, don't reverse | pin ≤ 50 m ahead of where the new fix says it should be heading | Waits for it rather than twitching back |
 | Ease between fixes | ~2 s ease, at most 90 km/h, never backwards | Between fixes the pin follows its shadow smoothly |
 | Snap | fix > 600 m behind or > 1.5 km ahead | Too far off to glide: jump straight to the truth |
 
@@ -245,7 +245,7 @@ Each new path is threaded through the pin's current spot, so a fresh fix never s
 
 Measured over ~8,900 samples of live data at a busy stop: all 23 tracked buses fitted their road line, pins sat a median 0 m off it (never more than 13 m), 99.9% of on-screen speeds were under 96 km/h, and no pin ever moved backwards (measured before revise-on-fix, which can slide a pin back by design).
 
-**What it does not claim.** This is a presentation fix, not a better forecast: the ETA is still LTA's, and the countdown on `/` is untouched. Next Stop also slows its shadow near stops and bends with a per-stretch "speed map"; that is left out here, because buses skip stops nobody is waiting at, and a pin that dwelt at every stop would lag the real bus more often than match it. A pin is a best guess for up to ~20s; the 80 m hold and the hold rule exist so that guess errs behind the real bus rather than ahead of it.
+**What it does not claim.** This is a presentation fix, not a better forecast: the ETA is still LTA's, and the countdown on `/` is untouched. Next Stop also slows its shadow near stops and bends with a per-stretch "speed map"; that is left out here, because buses skip stops nobody is waiting at, and a pin that dwelt at every stop would lag the real bus more often than match it. A pin is a best guess for up to ~20s; the 80 m hold keeps the guess from arriving early, and holding rather than reversing keeps it from twitching.
 
 **Pins follow vehicles, not ranks.** The feed lists a service's buses as next, second and third. When the first passes the stop, the second becomes "next" — so a pin keyed by rank would leap back to the following bus. Each poll instead matches rows to the existing pins of that service by position, so a pin stays on one physical bus and an open popup stays open on it.
 

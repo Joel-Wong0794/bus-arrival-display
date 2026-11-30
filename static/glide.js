@@ -160,6 +160,47 @@ var Glide = (function () {
     return [last[0], last[1]];
   }
 
+  // A pin further than this off a fresh path is not on that road: the same
+  // figure as the server's SNAP_RADIUS_M (api/index.py), past which it stops
+  // trusting a fix's projection onto the route.
+  var PIN_ON_PATH_M = 120;
+
+  /**
+   * Where on `path` the point (lat, lon) sits: { m, offM }, the road metre of
+   * the nearest point on the path and how far off the path (lat, lon) is.
+   *
+   * Why: when a fresh fix lands behind the pin, anchor() in map.html must put
+   * the pin on the new path at its true road metre. Dropping the road between
+   * the fix and the pin and measuring a straight chord instead made backward
+   * revisions and the grey trail cut across bends. Projecting keeps every
+   * vertex and still measures physically, on the map.
+   *
+   * Flat-earth local metres around (lat, lon), as local_xy in api/index.py;
+   * each segment's projection is clamped to that segment, and metres are
+   * interpolated between its endpoints' metres.
+   */
+  function projectOnPath(path, lat, lon) {
+    var kx = 111320 * Math.cos((lat * Math.PI) / 180);
+    var ky = 110574;
+    function xy(p) { return [(p[1] - lon) * kx, (p[0] - lat) * ky]; }
+    var best = { m: path[0][2], offM: Infinity };
+    for (var i = 0; i < path.length; i++) {
+      var a = xy(path[i]);
+      var b = i + 1 < path.length ? xy(path[i + 1]) : a;
+      var dx = b[0] - a[0];
+      var dy = b[1] - a[1];
+      var len2 = dx * dx + dy * dy;
+      // The point is at the origin, so project (-a) onto the segment.
+      var f = len2 > 0 ? Math.min(1, Math.max(0, -(a[0] * dx + a[1] * dy) / len2)) : 0;
+      var off = Math.hypot(a[0] + dx * f, a[1] + dy * f);
+      if (off < best.offM) {
+        var mb = i + 1 < path.length ? path[i + 1][2] : path[i][2];
+        best = { m: path[i][2] + (mb - path[i][2]) * f, offM: off };
+      }
+    }
+    return best;
+  }
+
   /**
    * Metres the pin should aim for by time `now`: where the shadow will be
    * CATCHUP_S from now, not where it is. Same arguments as shadowTravelled.
@@ -223,6 +264,8 @@ var Glide = (function () {
     HOLD_AHEAD_M: HOLD_AHEAD_M,
     reviseStep: reviseStep,
     pointAt: pointAt,
+    PIN_ON_PATH_M: PIN_ON_PATH_M,
+    projectOnPath: projectOnPath,
     easeFactor: easeFactor,
     easeStep: easeStep,
     CATCHUP_MAX_MPS: CATCHUP_MAX_MPS,

@@ -421,25 +421,35 @@
           // are far apart, the old and new lines can differ by 200 m+.)
           var pinM = d0 - marker._left; // < 0: pin behind the fix; > 0: ahead
           var here = marker.getLatLng();
-          path = path.filter(function (p) {
-            // Behind: drop road the pin has already passed. Ahead: drop stops
-            // between the fix and the pin, so the shadow drives fix -> pin.
-            return pinM < 0 ? p[2] > pinM : p[2] <= 0 || p[2] > pinM;
-          });
+          // The pin's metres must be re-measured on the map: pinM came from
+          // the *old* path's road metres, which need not match the new path —
+          // in testing, a far-out bus then crossed 20 m per tick (~290 km/h
+          // on screen). Projecting the pin onto the new path is a physical
+          // measurement too, and it keeps every road vertex, so a backward
+          // revision and the grey trail follow the road round bends.
+          var proj = Glide.projectOnPath(path, here.lat, here.lng);
           var at = 0;
-          while (at < path.length && path[at][2] < pinM) at++;
-          // Re-measure the pin's own leg on the map. pinM came from the *old*
-          // path's road metres, which need not match the straight line the
-          // new leg is drawn as — in testing, a far-out bus then crossed
-          // 20 m per tick (~290 km/h on screen). Measured physically, a metre
-          // along the leg is a metre on the map.
-          if (pinM < 0) {
-            var ahead = path[at]; // first point in front of the pin
-            pinM = ahead[2] - here.distanceTo(L.latLng(ahead[0], ahead[1]));
+          if (proj.offM <= Glide.PIN_ON_PATH_M) {
+            pinM = proj.m;
+            while (at < path.length && path[at][2] < pinM) at++;
           } else {
-            // Ahead of the fix: the leg is fix -> pin, capped so the pin
-            // stays before the next point.
-            pinM = Math.min(here.distanceTo(fix), at < path.length ? path[at][2] : d0);
+            // The pin is not on the new road at all (the lines can differ by
+            // 200 m+ where stops are far apart). Fall back to a straight leg.
+            path = path.filter(function (p) {
+              // Behind: drop road the pin has already passed. Ahead: drop stops
+              // between the fix and the pin, so the shadow drives fix -> pin.
+              return pinM < 0 ? p[2] > pinM : p[2] <= 0 || p[2] > pinM;
+            });
+            while (at < path.length && path[at][2] < pinM) at++;
+            // Measured physically, a metre along the leg is a metre on the map.
+            if (pinM < 0) {
+              var ahead = path[at]; // first point in front of the pin
+              pinM = ahead[2] - here.distanceTo(L.latLng(ahead[0], ahead[1]));
+            } else {
+              // Ahead of the fix: the leg is fix -> pin, capped so the pin
+              // stays before the next point.
+              pinM = Math.min(here.distanceTo(fix), at < path.length ? path[at][2] : d0);
+            }
           }
           path.splice(at, 0, [here.lat, here.lng, pinM]);
           marker._left = d0 - pinM;
@@ -830,7 +840,10 @@
       var lastTick = Date.now();
       setInterval(function () {
         var now = Date.now();
-        var dt = now - lastTick;
+        // Hidden tabs throttle timers (up to a minute between ticks), so the
+        // first visible tick can see a huge dt. Uncapped, reviseStep would
+        // treat the whole revision as overdue and land it in one jump.
+        var dt = Math.min(now - lastTick, 1000);
         lastTick = now;
         if (document.hidden) return; // nobody watching; a wake-up poll re-anchors
         for (var key in markers) {
@@ -868,9 +881,16 @@
         // The glide tick skips hidden tabs, so a revision started by a poll
         // while hidden ran out unseen and the pin is frozen behind. The wake-up
         // poll often returns the same fix and would not restart it, leaving
-        // only the slow ease: revise every pin to its current aim instead.
+        // only the slow ease: revise each pin behind its current aim instead.
+        // A pin ahead of its aim is left to wait, as onNewFix's "hold" would,
+        // rather than slid backwards.
+        var wake = Date.now();
         for (var key in markers) {
-          if (markers[key]._glide) markers[key]._reviseUntil = Date.now() + Glide.REVISE_S * 1000;
+          var m = markers[key];
+          var g = m._glide;
+          if (g && m._left > g.d0 - Glide.aimTravelled(g.d0, g.t0, g.tA, wake)) {
+            m._reviseUntil = wake + Glide.REVISE_S * 1000;
+          }
         }
         htmx.trigger("#bus-list", "refresh");
       });

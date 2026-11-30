@@ -71,6 +71,28 @@ assert.deepEqual(Glide.pointAt(path, -999), [0, 0]); // or before the path
 // Two points at the same distance (LTA rounds to 0.1 km) must not divide by 0.
 assert.deepEqual(Glide.pointAt([[0, 0, 0], [5, 5, 0], [6, 6, 10]], 0), [0, 0]);
 
+// projectOnPath finds the road metre nearest a point, on an L-shaped path
+// near Singapore: 100 m east to a bend, then 100 m north to the stop.
+const LAT0 = 1.3;
+const LON0 = 103.8;
+const toLatLon = (x, y) => [LAT0 + y / 110574, LON0 + x / (111320 * Math.cos((LAT0 * Math.PI) / 180))];
+const bend = [toLatLon(0, 0).concat(0), toLatLon(100, 0).concat(100), toLatLon(100, 100).concat(200)];
+const near = (got, want) => assert.ok(Math.abs(got - want) < 1, `got ${got}, want ${want}`);
+let proj = Glide.projectOnPath(bend, ...toLatLon(40, 0)); // on the first leg
+near(proj.m, 40);
+near(proj.offM, 0);
+proj = Glide.projectOnPath(bend, ...toLatLon(110, -10)); // just off the bend
+near(proj.m, 100);
+near(proj.offM, Math.hypot(10, 10));
+proj = Glide.projectOnPath(bend, ...toLatLon(100, 150)); // past the stop: clamped
+near(proj.m, 200);
+near(proj.offM, 50);
+proj = Glide.projectOnPath(bend, ...toLatLon(-30, 0)); // before the start: clamped
+near(proj.m, 0);
+near(proj.offM, 30);
+// The server's snap radius: a pin further off than this is not on the road.
+assert.equal(Glide.PIN_ON_PATH_M, 120);
+
 // Catch-up: a small gap eases, a big one is capped at 90 km/h, and a shadow
 // behind the pin (negative gap) never moves it.
 assert.equal(Glide.easeStep(8, 250), 1); // 8 m * 0.125
