@@ -60,6 +60,7 @@ assert.equal(Glide.easeFactor(-50), 0);
 // Fix age: a fix is already old when LTA publishes it, and older again by the
 // time a poll picks it up (on average half a poll interval later).
 assert.equal(Glide.fixAgeS(20), Glide.LTA_LAG_S + 10);
+assert.equal(Glide.fixAgeS(20), 25); // field-tuned: 20 s of shift still trailed (30 Nov 2026)
 assert.equal(Glide.fixAgeS(10), Glide.LTA_LAG_S + 5);
 assert.equal(Glide.fixAgeS(NaN), Glide.LTA_LAG_S); // no interval known: LTA's part only
 assert.equal(Glide.fixAgeS(0), Glide.LTA_LAG_S);
