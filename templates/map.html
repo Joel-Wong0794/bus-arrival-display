@@ -871,7 +871,7 @@
           } else {
             // Between fixes, never reverse: if the aim is behind the pin the
             // pin waits for it (easeStep returns 0). The same goes for a
-            // fresh fix up to 50 m short (onNewFix's "hold"). Catch-up is
+            // fresh fix up to HOLD_AHEAD_M (100 m) short (onNewFix's "hold"). Catch-up is
             // capped at 90 km/h.
             marker._left -= Glide.easeStep(marker._left - aimLeft, dt);
           }

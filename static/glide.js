@@ -120,7 +120,9 @@ var Glide = (function () {
   // at the 60 km/h cap. Slowing the pace or using measured speed barely
   // helped; replaying the data with a 100 m leash and a 100 m hold gave 0%
   // back-slides. Cost: a cruising pin falls further behind and jumps ~105 m
-  // forward on the next fix (vs ~80 m).
+  // forward on the next fix (vs ~80 m). Not a hard guarantee: the leash is
+  // measured from the previous fix, so rarely, when LTA's ETA lengthens and the
+  // new estimate lands behind the old, a short slide back remains.
   var GLIDE_LEASH_M = 100;
 
   /**

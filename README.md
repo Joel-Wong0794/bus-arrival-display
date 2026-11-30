@@ -238,7 +238,7 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 | Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA says the bus is due (its own time, not the tile's buffered "Arr"), the pin pulls in |
 | Revise on each fix | ~1 s slide to where the fix puts the bus now | The fix is the truth; gliding only fills the 20 s between fixes |
 | Hold, don't reverse | pin ≤ 100 m ahead of where the new fix says it should be heading | Waits for it rather than sliding back |
-| Leash | glide at most 100 m past where the latest fix puts the bus | buses stop and go; gliding blind for ~40 s past a dwelling bus meant the next fix pulled the pin back (39% of fixes, 50% near the stop) |
+| Leash | glide at most 100 m past where the latest fix puts the bus | buses stop and go; gliding blind for ~40 s past a dwelling bus meant the next fix pulled the pin back (39% of fixes, 50% near the stop); rarely, when LTA's ETA lengthens, a short slide back remains |
 | Ease between fixes | ~2 s ease, at most 90 km/h, never backwards | Between fixes the pin follows its shadow smoothly |
 | Snap | fix > 600 m behind or > 1.5 km ahead | Too far off to glide: jump straight to the truth |
 
