@@ -429,7 +429,12 @@
           // revision and the grey trail follow the road round bends.
           var proj = Glide.projectOnPath(path, here.lat, here.lng);
           var at = 0;
-          if (proj.offM <= Glide.PIN_ON_PATH_M) {
+          // A pin behind the path's first point projects onto that point
+          // itself (clamped), so it would be inserted at the same metre as
+          // the fix: a zero-length leg, and the first tick past it jumps the
+          // pin onto the fix. The chord branch gives it a negative metre.
+          var beforeStart = proj.m <= path[0][2] && proj.offM > 1;
+          if (proj.offM <= Glide.PIN_ON_PATH_M && !beforeStart) {
             pinM = proj.m;
             while (at < path.length && path[at][2] < pinM) at++;
           } else {

@@ -90,6 +90,13 @@ near(proj.offM, 50);
 proj = Glide.projectOnPath(bend, ...toLatLon(-30, 0)); // before the start: clamped
 near(proj.m, 0);
 near(proj.offM, 30);
+// A point behind a straight fix -> stop path clamps to the start's metre with
+// its full distance off; anchor() relies on that to spot a pin behind the
+// path and give it a negative metre instead.
+const straight = [toLatLon(0, 0).concat(0), toLatLon(500, 0).concat(500)];
+proj = Glide.projectOnPath(straight, ...toLatLon(-30, 0));
+assert.equal(proj.m, straight[0][2]);
+near(proj.offM, 30);
 // The server's snap radius: a pin further off than this is not on the road.
 assert.equal(Glide.PIN_ON_PATH_M, 120);
 
