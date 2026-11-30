@@ -242,6 +242,8 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 | Ease between fixes | ~2 s ease, at most 90 km/h, never backwards | Between fixes the pin follows its shadow smoothly |
 | Snap | fix > 600 m behind or > 1.5 km ahead | Too far off to glide: jump straight to the truth |
 
+On the selected bus only (a trail on every pin cluttered the map), a grey dashed line runs from a ring, where LTA's last GPS fix put the bus, to the pin. That stretch is the glide: a guess. Each new fix moves the ring and revises the pin.
+
 Each new path is threaded through the pin's current spot, so a fresh fix never shoves a pin sideways onto the new line.
 
 Measured over ~8,900 samples of live data at a busy stop: all 23 tracked buses fitted their road line, pins sat a median 0 m off it (never more than 13 m), 99.9% of on-screen speeds were under 96 km/h, and no pin ever moved backwards (measured before revise-on-fix, which can slide a pin back by design).

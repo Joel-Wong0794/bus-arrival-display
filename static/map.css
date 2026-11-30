@@ -492,6 +492,24 @@ a { color: inherit; }
 
 .route-done { stroke-dasharray: 2 7; }
 
+/* The glided stretch of a pin: from the ring where LTA's last fix put the bus
+   to the pin. Same grey as the road already driven, but dashed longer so the
+   two read apart where they overlap on a selected bus. */
+.glide-trail {
+  stroke: var(--muted);
+  stroke-width: 4;
+  stroke-dasharray: 4 6;
+  stroke-opacity: 0.7;
+  fill: none;
+}
+
+.glide-fix {
+  stroke: var(--muted);
+  stroke-width: 2;
+  fill: #fff;
+  fill-opacity: 1;
+}
+
 /* Still to drive to your stop: the bus's own colour, thick enough to read
    at a glance over the map's own coloured roads. */
 .route-ahead {
