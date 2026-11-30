@@ -251,6 +251,9 @@
       // (600), so a sign never covers a bus, the blue "you" dot, or the
       // chosen stop, whatever order they were added in.
       map.createPane("stops").style.zIndex = 450;
+      // The guessed stretch of each glide: over the route line (420), under
+      // stop signs and pins, so a selected bus's route still shows beneath it.
+      map.createPane("trail").style.zIndex = 430;
       var allStops = null; // [[code, name, lat, lon], ...] once loaded
       var drawnStops = {}; // code -> marker currently on the map
 
@@ -375,6 +378,8 @@
           // behave as before the glide existed — park on the fix.
           marker.setLatLng(fix);
           marker._glide = null;
+          // Nothing is guessed any more, so no trail or ring either.
+          dropTrail(marker);
           return;
         }
         var path = JSON.parse(raw);
@@ -465,6 +470,28 @@
         }
 
         marker._glide = { path: path, from: fix, stop: stop, d0: d0, t0: t0, tA: arrival };
+
+        // Ring on the road where this fix put the bus; the tick draws the
+        // grey line from it to the pin. Made once, then moved on each fix.
+        var ringAt = Glide.pointAt(path, 0);
+        if (!marker._trail) {
+          var quiet = { pane: "trail", interactive: false };
+          marker._trail = L.polyline([], L.extend({ className: "glide-trail", lineCap: "round" }, quiet)).addTo(map);
+          marker._fixRing = L.circleMarker(ringAt, L.extend({ radius: 4, className: "glide-fix" }, quiet)).addTo(map);
+          marker._trailM = null;
+        } else {
+          marker._fixRing.setLatLng(ringAt);
+          marker._trailM = null; // the line restarts from the new ring
+        }
+      }
+
+      function dropTrail(marker) {
+        if (!marker._trail) return;
+        map.removeLayer(marker._trail);
+        map.removeLayer(marker._fixRing);
+        delete marker._trail;
+        delete marker._fixRing;
+        delete marker._trailM;
       }
 
       function syncMarkers() {
@@ -526,6 +553,7 @@
           for (var j = 0; j < spare[g].length; j++) {
             if (spare[g][j] === selected) clearRoute();
             map.removeLayer(spare[g][j]);
+            dropTrail(spare[g][j]);
           }
         }
         // A fresh fix moves the bus along its line: redraw where it is.
@@ -873,6 +901,14 @@
           // anchor() threads each new path through the pin, so this is always
           // a step along the road from where the pin already is.
           marker.setLatLng(Glide.pointAt(g.path, g.d0 - marker._left));
+          // Grey line from the fix's ring to the pin: the guessed stretch. A
+          // pin at or behind its fix has none. Under a metre of change since
+          // last time: nothing on screen would move.
+          var trailM = g.d0 - marker._left;
+          if (marker._trailM === null || Math.abs(trailM - marker._trailM) >= 1) {
+            marker._trailM = trailM;
+            marker._trail.setLatLngs(trailM > 1 ? stretch(g.path, 0, trailM) : []);
+          }
         }
         // The selected bus's route card keeps up with its pin.
         if (routeView && routeView.marker === selected && selected._glide) {
