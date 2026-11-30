@@ -51,7 +51,9 @@ var Glide = (function () {
   // estimate, not a measured figure — tune it against buses on the ground.
   // Field test, 26 Nov 2026: at 5 s, pins on production still trailed the
   // bus, so raised to 10 (20 s of shift at 20 s polls).
-  var LTA_LAG_S = 10;
+  // Field test, 30 Nov 2026: real buses were still ahead of their pins, so
+  // raised to 15 (25 s of shift). MAX_FIX_AGE_S leaves room for 5 s more.
+  var LTA_LAG_S = 15;
 
   // Ceiling on the age estimate. A slow poll (REFRESH_SECONDS set high) would
   // otherwise start every shadow minutes back and draw pins far ahead of any
