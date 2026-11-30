@@ -236,8 +236,9 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 | Pace | road distance to stop ÷ time LTA says remains | Pin arrives when the countdown says it will |
 | Speed ceiling | 60 km/h | An "Arr" ETA for a bus 1 km out must not fling the pin across the map |
 | Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA says the bus is due (its own time, not the tile's buffered "Arr"), the pin pulls in |
-| Never reverse | — | A fresh fix slightly behind the pin makes the pin wait, not back up |
-| Catch-up | ~2 s ease, at most 90 km/h | A fix ahead of the pin is a quick slide along the road, not a lurch |
+| Revise on each fix | ~1 s slide to where the fix puts the bus now | The fix is the truth; gliding only fills the 20 s between fixes |
+| Hold, don't reverse | pin ≤ 50 m ahead of the new estimate | Waits for it rather than twitching back |
+| Ease between fixes | ~2 s ease, at most 90 km/h, never backwards | Between fixes the pin follows its shadow smoothly |
 | Snap | fix > 600 m behind or > 1.5 km ahead | Too far off to glide: jump straight to the truth |
 
 Each new path is threaded through the pin's current spot, so a fresh fix never shoves a pin sideways onto the new line.

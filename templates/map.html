@@ -398,11 +398,13 @@
         var t0 = now - FIX_AGE_MS;
         var likelyLeft = d0 - Glide.shadowTravelled(d0, t0, arrival, now);
 
-        // Pin is ahead of where the bus likely is (gap < 0) by a little: hold
-        // and let the shadow catch up. Behind it a little: the tick loop eases
-        // forward. Either way, too far off and we jump straight there.
+        // The fix is the truth: pin behind it (gap > 0) or well ahead of it
+        // revises to it over REVISE_S; a little ahead (gap < 0) holds still
+        // and lets the shadow catch up; too far off, we jump straight there.
         var gap = old ? marker._left - likelyLeft : 0;
-        if (!old || Glide.onNewFix(gap) === "snap") {
+        var decision = old ? Glide.onNewFix(gap) : "snap";
+        if (decision === "snap") {
+          marker._reviseUntil = 0;
           marker._left = likelyLeft;
           // Metre 0 of the path is the fix projected onto the road line (or
           // the fix itself on a straight-line fallback), so the pin lands on
@@ -437,6 +439,8 @@
           }
           path.splice(at, 0, [here.lat, here.lng, pinM]);
           marker._left = d0 - pinM;
+          // The tick loop does the sliding; it just needs to know to.
+          if (decision === "revise") marker._reviseUntil = now + Glide.REVISE_S * 1000;
         }
 
         marker._glide = { path: path, from: fix, stop: stop, d0: d0, t0: t0, tA: arrival };
@@ -830,11 +834,18 @@
           // Aim a little ahead of the shadow (Glide.aimTravelled): easing
           // straight at it left every moving pin ~2 s of driving behind.
           var aimLeft = g.d0 - Glide.aimTravelled(g.d0, g.t0, g.tA, now);
-          // Never reverse: if the aim is behind the pin (a fresh fix landed
-          // a little short), the pin waits for it rather than backing up.
-          // easeStep returns 0 when the aim is behind, and caps catch-up
-          // at 90 km/h when a fresh fix lands well ahead of the pin.
-          marker._left -= Glide.easeStep(marker._left - aimLeft, dt);
+          var tickStart = now - dt;
+          if (marker._reviseUntil > tickStart) {
+            // A fresh fix just landed: slide to where it puts the bus, in
+            // either direction, landing by the deadline.
+            marker._left -= Glide.reviseStep(marker._left - aimLeft, dt, marker._reviseUntil - tickStart);
+          } else {
+            // Between fixes, never reverse: if the aim is behind the pin the
+            // pin waits for it (easeStep returns 0). The same goes for a
+            // fresh fix up to 50 m short (onNewFix's "hold"). Catch-up is
+            // capped at 90 km/h.
+            marker._left -= Glide.easeStep(marker._left - aimLeft, dt);
+          }
           // anchor() threads each new path through the pin, so this is always
           // a step along the road from where the pin already is.
           marker.setLatLng(Glide.pointAt(g.path, g.d0 - marker._left));

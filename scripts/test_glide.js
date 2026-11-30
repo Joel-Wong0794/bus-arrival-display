@@ -29,11 +29,36 @@ assert.equal(Glide.shadowTravelled(50, T0, s(10), s(60)), 50);
 const capped = Glide.shadowTravelled(1000, T0, s(0), s(10));
 assert.ok(Math.abs(capped - Glide.MAX_SPEED_MPS * 10) < 1e-9, `got ${capped}`);
 
-// Fresh-fix rules: small gaps glide, big ones jump.
-assert.equal(Glide.onNewFix(100), "ease");
-assert.equal(Glide.onNewFix(-100), "ease");
+// Fresh-fix rules: revise to the new estimate, but never twitch backwards a few metres.
+assert.equal(Glide.onNewFix(100), "revise"); // pin behind: catch up now
+assert.equal(Glide.onNewFix(5), "revise");
+assert.equal(Glide.onNewFix(0), "hold");
+assert.equal(Glide.onNewFix(-30), "hold"); // a little ahead: wait for it
+assert.equal(Glide.onNewFix(-Glide.HOLD_AHEAD_M), "hold");
+assert.equal(Glide.onNewFix(-100), "revise"); // well ahead: slide back
 assert.equal(Glide.onNewFix(-700), "snap"); // e.g. rank shift to the next bus
 assert.equal(Glide.onNewFix(2000), "snap"); // e.g. phone slept through polls
+
+// reviseStep: an even share of the gap per tick, landing by the deadline.
+assert.equal(Glide.reviseStep(100, 250, 1000), 25);
+assert.equal(Glide.reviseStep(-80, 250, 1000), -20);
+assert.equal(Glide.reviseStep(100, 250, 250), 100);
+assert.equal(Glide.reviseStep(100, 250, 0), 100); // overdue: land on it
+
+// A revision on a moving target still lands: the pin starts 300 m behind a
+// bus doing 10 m/s, ticks every 250 ms, and must be on the aim at the deadline.
+{
+  const d0 = 2000, tA = s(200);
+  const aimAt = (now) => Glide.aimTravelled(d0, T0, tA, now);
+  let pin = aimAt(s(0)) - 300;
+  const deadline = s(0) + Glide.REVISE_S * 1000;
+  for (let now = s(0); now < deadline; now += 250) {
+    const tickEnd = now + 250;
+    pin += Glide.reviseStep(aimAt(tickEnd) - pin, 250, deadline - now);
+  }
+  const off = Math.abs(aimAt(deadline) - pin);
+  assert.ok(off < 1, `pin ${off} m off the aim at the deadline`);
+}
 
 // pointAt walks a [lat, lon, metres] path: one point behind the fix, the fix
 // at 0, then two stops. Halfway along each leg lands halfway between points.

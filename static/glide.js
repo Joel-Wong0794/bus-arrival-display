@@ -78,7 +78,7 @@ var Glide = (function () {
   /**
    * Metres the shadow has driven from its fix by time `now`.
    *
-   * d0  metres from the fix to the stop (straight line)
+   * d0  road metres from the fix to the stop
    * t0  epoch ms when the fix was anchored
    * tA  epoch ms LTA says the bus reaches the stop (unbuffered)
    * now epoch ms
@@ -98,17 +98,45 @@ var Glide = (function () {
     return Math.min(paced, MAX_SPEED_MPS * elapsedS, room);
   }
 
+  // The fix is the truth every ~20 s; gliding only fills the gap between. Easing
+  // towards a fresh fix at no more than CATCHUP_MAX_MPS never got there: a
+  // watched pin stayed permanently behind (field test, 30 Nov 2026: switching
+  // stops put the bus back on its true spot). So a fresh fix revises the pin to
+  // where it puts the bus, over REVISE_S, rather than chasing it.
+  var REVISE_S = 1;
+
+  // A pin up to this far ahead of the new estimate waits for it instead of
+  // reversing: a few metres of backwards twitch reads as a glitch. Further
+  // ahead than this, the pin really is wrong and slides back.
+  var HOLD_AHEAD_M = 50;
+
   /**
    * What to do with the visible pin when a fresh fix arrives.
    *
    * gap = (pin's distance to stop) - (fix's distance to stop).
    * Positive: the fix is ahead of the pin. Negative: behind it.
-   * Returns "snap" (jump to the fix) or "ease" (keep gliding; the tick loop
-   * catches up forwards and holds still rather than reversing).
+   * Returns "snap" (jump to the fix), "hold" (a little ahead: keep still until
+   * the estimate catches up) or "revise" (slide to the new estimate over
+   * REVISE_S, forwards or back).
    */
   function onNewFix(gap) {
     if (gap > SNAP_AHEAD_M || gap < -SNAP_BEHIND_M) return "snap";
-    return "ease";
+    if (gap <= 0 && gap >= -HOLD_AHEAD_M) return "hold";
+    return "revise";
+  }
+
+  /**
+   * Signed metres to move the pin forward this tick (negative = back) while
+   * revising: an even share of the gap, so the pin lands on its aim by the
+   * deadline even though the aim keeps moving. An overdue revision lands on it.
+   *
+   * gapM        metres from the pin to its aim (positive = pin behind)
+   * dtMs        length of this tick
+   * remainingMs time left until the revision's deadline, at the tick's start
+   */
+  function reviseStep(gapM, dtMs, remainingMs) {
+    if (remainingMs <= dtMs) return gapM;
+    return gapM * (dtMs / remainingMs);
   }
 
   /**
@@ -191,6 +219,9 @@ var Glide = (function () {
     aimTravelled: aimTravelled,
     CATCHUP_S: CATCHUP_S,
     onNewFix: onNewFix,
+    REVISE_S: REVISE_S,
+    HOLD_AHEAD_M: HOLD_AHEAD_M,
+    reviseStep: reviseStep,
     pointAt: pointAt,
     easeFactor: easeFactor,
     easeStep: easeStep,
