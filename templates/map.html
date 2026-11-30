@@ -401,7 +401,11 @@
         // The fix is the truth: pin behind it (gap > 0) or well ahead of it
         // revises to it over REVISE_S; a little ahead (gap < 0) holds still
         // and lets the shadow catch up; too far off, we jump straight there.
-        var gap = old ? marker._left - likelyLeft : 0;
+        // The gap is to the aim the tick loop drives at, which sits ~2 s of
+        // driving ahead of the shadow: measured to the shadow, a pin already
+        // on its aim looked 20-30 m ahead and slid backwards on fresh fixes.
+        var aimLeft = d0 - Glide.aimTravelled(d0, t0, arrival, now);
+        var gap = old ? marker._left - aimLeft : 0;
         var decision = old ? Glide.onNewFix(gap) : "snap";
         if (decision === "snap") {
           marker._reviseUntil = 0;
@@ -440,7 +444,9 @@
           path.splice(at, 0, [here.lat, here.lng, pinM]);
           marker._left = d0 - pinM;
           // The tick loop does the sliding; it just needs to know to.
-          if (decision === "revise") marker._reviseUntil = now + Glide.REVISE_S * 1000;
+          // A hold clears any revision still running, so it cannot pull the
+          // pin back up to 50 m.
+          marker._reviseUntil = decision === "revise" ? now + Glide.REVISE_S * 1000 : 0;
         }
 
         marker._glide = { path: path, from: fix, stop: stop, d0: d0, t0: t0, tA: arrival };
@@ -858,7 +864,15 @@
 
       // Waking the phone resumes a throttled poll only on its next tick.
       document.addEventListener("visibilitychange", function () {
-        if (!document.hidden) htmx.trigger("#bus-list", "refresh");
+        if (document.hidden) return;
+        // The glide tick skips hidden tabs, so a revision started by a poll
+        // while hidden ran out unseen and the pin is frozen behind. The wake-up
+        // poll often returns the same fix and would not restart it, leaving
+        // only the slow ease: revise every pin to its current aim instead.
+        for (var key in markers) {
+          if (markers[key]._glide) markers[key]._reviseUntil = Date.now() + Glide.REVISE_S * 1000;
+        }
+        htmx.trigger("#bus-list", "refresh");
       });
     </script>
 
