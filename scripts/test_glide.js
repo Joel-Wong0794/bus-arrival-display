@@ -194,4 +194,21 @@ assert.equal(Glide.stopsToGo(stopsM, 401, 1000), 2);
 // Past the last one: your stop is next. Your own stop is never counted.
 assert.equal(Glide.stopsToGo(stopsM, 850, 1000), 0);
 
+// Measured speed: road metres the bus closed on the stop between two fixes.
+assert.equal(Glide.MIN_MEASURE_MS, 5000);
+assert.equal(Glide.measuredSpeedMps(500, 400, 20000), 5);
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(500, 400, 4000)));  // too soon to divide by
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(400, 450, 20000))); // moved away: other vehicle
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(NaN, 400, 20000)));
+assert.equal(Glide.measuredSpeedMps(1400, 400, 20000), Glide.MAX_SPEED_MPS); // capped
+assert.equal(Glide.measuredSpeedMps(400, 400, 20000), 0); // dwelling
+
+// Head start: scaled down only when the bus was slower than the shadow's pace.
+assert.equal(Glide.headStartAgeS(25, 7, 3.5), 12.5);
+assert.equal(Glide.headStartAgeS(25, 7, 10), 25); // faster than pace: never more than today
+assert.equal(Glide.headStartAgeS(25, 7, 0), 0); // dwelling: start on the fix
+assert.equal(Glide.headStartAgeS(25, 7, NaN), 25); // no measurement: today's behaviour
+assert.equal(Glide.headStartAgeS(25, 0, 3), 25); // nonsense pace: today's behaviour
+assert.equal(Glide.headStartAgeS(25, Infinity, Glide.MAX_SPEED_MPS / 2), 12.5); // due ETA: vs the cap
+
 console.log("glide.js: all checks passed");

@@ -71,6 +71,46 @@ var Glide = (function () {
     return Math.min(MAX_FIX_AGE_S, LTA_LAG_S + poll);
   }
 
+  // That head start is driven at LTA's pace, and LTA_LAG_S was tuned on
+  // off-peak rides. At peak a crawling bus covers far less than LTA's pace
+  // says, so every fresh fix started the pin well ahead of the real bus
+  // (ride report, 1 Dec 2026). The bus's own last two fixes say how fast it
+  // has really been going; headStartAgeS shrinks the head start to match.
+
+  // Fixes seen closer together than this are not divided into a speed: a
+  // tab-show re-render or a double swap would turn GPS jitter into nonsense.
+  var MIN_MEASURE_MS = 5000;
+
+  /**
+   * Metres per second the bus closed on the stop between two fixes.
+   *
+   * prevLeftM, leftM  road metres to the stop at the previous and new fix
+   * dtMs              time between the polls that first saw each fix
+   *
+   * NaN (no measurement) when the fixes came too close together, or the new
+   * fix is further from the stop — that is a different vehicle after LTA's
+   * rank shift, not a bus reversing. Capped at MAX_SPEED_MPS like the shadow.
+   */
+  function measuredSpeedMps(prevLeftM, leftM, dtMs) {
+    var progress = prevLeftM - leftM;
+    if (!(dtMs >= MIN_MEASURE_MS) || !(progress >= 0)) return NaN;
+    return Math.min(MAX_SPEED_MPS, progress / (dtMs / 1000));
+  }
+
+  /**
+   * Seconds of head start to give a fresh fix: ageS (from fixAgeS), scaled
+   * down by how much slower the bus really went than the shadow would drive.
+   * Never scaled up — off-peak behaviour stays as tuned. Without a usable
+   * measurement, ageS unchanged.
+   *
+   * paceMps is LTA's pace (Infinity for an ETA already due); the shadow never
+   * exceeds MAX_SPEED_MPS, so that is the speed compared against.
+   */
+  function headStartAgeS(ageS, paceMps, measuredMps) {
+    if (!isFinite(measuredMps) || !(paceMps > 0)) return ageS;
+    return ageS * Math.min(1, measuredMps / Math.min(paceMps, MAX_SPEED_MPS));
+  }
+
   // Seconds the visible pin takes to close most of its gap to the shadow, so a
   // corrected fix is a quick slide rather than a jerk.
   var CATCHUP_S = 2;
@@ -272,6 +312,9 @@ var Glide = (function () {
     LTA_LAG_S: LTA_LAG_S,
     MAX_FIX_AGE_S: MAX_FIX_AGE_S,
     fixAgeS: fixAgeS,
+    MIN_MEASURE_MS: MIN_MEASURE_MS,
+    measuredSpeedMps: measuredSpeedMps,
+    headStartAgeS: headStartAgeS,
     MAX_SPEED_MPS: MAX_SPEED_MPS,
     SNAP_BEHIND_M: SNAP_BEHIND_M,
     SNAP_AHEAD_M: SNAP_AHEAD_M,
