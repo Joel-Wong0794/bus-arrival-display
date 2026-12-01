@@ -74,37 +74,64 @@ var Glide = (function () {
   // That head start is driven at LTA's pace, and LTA_LAG_S was tuned on
   // off-peak rides. At peak a crawling bus covers far less than LTA's pace
   // says, so every fresh fix started the pin well ahead of the real bus
-  // (ride report, 1 Dec 2026). The bus's own last two fixes say how fast it
+  // (ride report, 1 Dec 2026). The bus's own recent fixes say how fast it
   // has really been going; headStartAgeS shrinks the head start to match.
+  //
+  // Measured over a window, not one interval: a single 20-40 s interval of a
+  // stop-and-go bus is either ~0 (stopped) or 13-15 m/s (driving), never
+  // LTA's 3-5 m/s average. Compared against that average, one interval
+  // shrank the head start for on-time buses too, and a bus that just stopped
+  // dropped its head start to 0, pulling the pin back 150 m+ (review, 1 Dec
+  // 2026). Over 45-90 s, stops average out as they do in LTA's pace, and the
+  // head start changes gently from one fix to the next.
+  var SPEED_WINDOW_MS = 90000;
+  var MIN_MEASURE_MS = 45000;
 
-  // Fixes seen closer together than this are not divided into a speed: a
-  // tab-show re-render or a double swap would turn GPS jitter into nonsense.
-  var MIN_MEASURE_MS = 5000;
+  // A stopped bus's fixes wobble a few metres along the road. Up to this far
+  // further from the stop counts as standing still; beyond it, the fix is a
+  // different vehicle after LTA's rank shift.
+  var JITTER_M = 15;
 
   /**
-   * Metres per second the bus closed on the stop between two fixes.
+   * Metres per second the bus closed on the stop between an earlier fix and
+   * this one.
    *
-   * prevLeftM, leftM  road metres to the stop at the previous and new fix
+   * prevLeftM, leftM  road metres to the stop at the earlier and new fix
    * dtMs              time between the polls that first saw each fix
    *
-   * NaN (no measurement) when the fixes came too close together, or the new
-   * fix is further from the stop — that is a different vehicle after LTA's
-   * rank shift, not a bus reversing. Capped at MAX_SPEED_MPS like the shadow.
+   * NaN (no measurement) when the fixes span less than MIN_MEASURE_MS, or the
+   * new fix is more than JITTER_M further from the stop. Capped at
+   * MAX_SPEED_MPS like the shadow.
    */
   function measuredSpeedMps(prevLeftM, leftM, dtMs) {
     var progress = prevLeftM - leftM;
-    if (!(dtMs >= MIN_MEASURE_MS) || !(progress >= 0)) return NaN;
-    return Math.min(MAX_SPEED_MPS, progress / (dtMs / 1000));
+    if (!(dtMs >= MIN_MEASURE_MS) || !(progress >= -JITTER_M)) return NaN;
+    return Math.min(MAX_SPEED_MPS, Math.max(0, progress) / (dtMs / 1000));
+  }
+
+  /**
+   * Speed over the window: from the oldest fix in `hist` no older than
+   * SPEED_WINDOW_MS to this one. hist is [[seenMs, leftM], ...], oldest
+   * first. NaN when no fix in the window is old enough to measure from.
+   */
+  function windowSpeedMps(hist, leftM, now) {
+    for (var i = 0; i < hist.length; i++) {
+      if (now - hist[i][0] <= SPEED_WINDOW_MS) {
+        return measuredSpeedMps(hist[i][1], leftM, now - hist[i][0]);
+      }
+    }
+    return NaN;
   }
 
   /**
    * Seconds of head start to give a fresh fix: ageS (from fixAgeS), scaled
    * down by how much slower the bus really went than the shadow would drive.
-   * Never scaled up — off-peak behaviour stays as tuned. Without a usable
-   * measurement, ageS unchanged.
+   * Never scaled up. Without a usable measurement, ageS unchanged.
    *
    * paceMps is LTA's pace (Infinity for an ETA already due); the shadow never
-   * exceeds MAX_SPEED_MPS, so that is the speed compared against.
+   * exceeds MAX_SPEED_MPS, so that is the speed compared against. It is
+   * worked out from the unscaled head start, so it reads slightly slow: a
+   * rough comparison, not an exact one.
    */
   function headStartAgeS(ageS, paceMps, measuredMps) {
     if (!isFinite(measuredMps) || !(paceMps > 0)) return ageS;
@@ -313,7 +340,10 @@ var Glide = (function () {
     MAX_FIX_AGE_S: MAX_FIX_AGE_S,
     fixAgeS: fixAgeS,
     MIN_MEASURE_MS: MIN_MEASURE_MS,
+    SPEED_WINDOW_MS: SPEED_WINDOW_MS,
+    JITTER_M: JITTER_M,
     measuredSpeedMps: measuredSpeedMps,
+    windowSpeedMps: windowSpeedMps,
     headStartAgeS: headStartAgeS,
     MAX_SPEED_MPS: MAX_SPEED_MPS,
     SNAP_BEHIND_M: SNAP_BEHIND_M,

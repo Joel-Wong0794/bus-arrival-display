@@ -194,14 +194,26 @@ assert.equal(Glide.stopsToGo(stopsM, 401, 1000), 2);
 // Past the last one: your stop is next. Your own stop is never counted.
 assert.equal(Glide.stopsToGo(stopsM, 850, 1000), 0);
 
-// Measured speed: road metres the bus closed on the stop between two fixes.
-assert.equal(Glide.MIN_MEASURE_MS, 5000);
-assert.equal(Glide.measuredSpeedMps(500, 400, 20000), 5);
-assert.ok(Number.isNaN(Glide.measuredSpeedMps(500, 400, 4000)));  // too soon to divide by
-assert.ok(Number.isNaN(Glide.measuredSpeedMps(400, 450, 20000))); // moved away: other vehicle
-assert.ok(Number.isNaN(Glide.measuredSpeedMps(NaN, 400, 20000)));
-assert.equal(Glide.measuredSpeedMps(1400, 400, 20000), Glide.MAX_SPEED_MPS); // capped
-assert.equal(Glide.measuredSpeedMps(400, 400, 20000), 0); // dwelling
+// Measured speed: road metres the bus closed on the stop over a window of fixes.
+assert.equal(Glide.MIN_MEASURE_MS, 45000);
+assert.equal(Glide.SPEED_WINDOW_MS, 90000);
+assert.equal(Glide.JITTER_M, 15);
+assert.equal(Glide.measuredSpeedMps(500, 400, 50000), 2);
+// One 20-40 s interval is ~0 (stopped) or cruising speed, never LTA's average.
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(500, 400, 20000)));
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(400, 450, 60000))); // moved away: other vehicle
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(NaN, 400, 60000)));
+assert.equal(Glide.measuredSpeedMps(5400, 400, 60000), Glide.MAX_SPEED_MPS); // capped
+assert.equal(Glide.measuredSpeedMps(400, 400, 60000), 0); // dwelling
+assert.equal(Glide.measuredSpeedMps(400, 403, 60000), 0); // GPS wobble on a stopped bus: still stopped
+
+// Over the window: the oldest fix no older than SPEED_WINDOW_MS. hist is
+// [[seenMs, leftM], ...], oldest first.
+const hist = [[s(-120), 1000], [s(-80), 700], [s(-40), 650]];
+assert.equal(Glide.windowSpeedMps(hist, 500, s(0)), 2.5); // from the -80 s fix: 200 m in 80 s
+assert.ok(Number.isNaN(Glide.windowSpeedMps([[s(-30), 600]], 500, s(0)))); // too short yet
+assert.ok(Number.isNaN(Glide.windowSpeedMps([], 500, s(0))));
+assert.ok(Number.isNaN(Glide.windowSpeedMps([[s(-200), 900]], 500, s(0)))); // all too old
 
 // Head start: scaled down only when the bus was slower than the shadow's pace.
 assert.equal(Glide.headStartAgeS(25, 7, 3.5), 12.5);
