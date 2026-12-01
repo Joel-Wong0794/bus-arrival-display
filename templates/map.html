@@ -433,7 +433,13 @@
         // on its aim looked 20-30 m ahead and slid backwards on fresh fixes.
         var aimLeft = d0 - Glide.aimTravelled(d0, t0, arrival, now, cap);
         var gap = old ? marker._left - aimLeft : 0;
-        var decision = old ? Glide.onNewFix(gap) : "snap";
+        // Whether to slide back is judged with the full head start, as before
+        // it could shrink, so a slowing bus makes its pin wait, not reverse
+        // (see Glide.decideOnFix).
+        var t0Full = now - FIX_AGE_MS;
+        var capFull = Glide.shadowTravelled(d0, t0Full, arrival, now) + Glide.GLIDE_LEASH_M;
+        var gapFull = old ? marker._left - (d0 - Glide.aimTravelled(d0, t0Full, arrival, now, capFull)) : 0;
+        var decision = old ? Glide.decideOnFix(gap, gapFull) : "snap";
         if (decision === "snap") {
           marker._reviseUntil = 0;
           marker._left = likelyLeft;

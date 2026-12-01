@@ -215,6 +215,17 @@ assert.ok(Number.isNaN(Glide.windowSpeedMps([[s(-30), 600]], 500, s(0)))); // to
 assert.ok(Number.isNaN(Glide.windowSpeedMps([], 500, s(0))));
 assert.ok(Number.isNaN(Glide.windowSpeedMps([[s(-200), 900]], 500, s(0)))); // all too old
 
+// decideOnFix(gapScaled, gapFull): gaps to the aim with the shrunk head start
+// and with today's full one (gapFull >= gapScaled). Back-slides happen only
+// where today's rule would slide back; otherwise an ahead pin waits.
+assert.equal(Glide.decideOnFix(50, 120), "revise"); // behind both: catch up
+assert.equal(Glide.decideOnFix(2000, 2100), "snap"); // far behind
+assert.equal(Glide.decideOnFix(-50, 30), "hold"); // between the two aims: wait, never slide back
+assert.equal(Glide.decideOnFix(-200, -50), "hold"); // ahead, but within today's hold
+assert.equal(Glide.decideOnFix(-300, -150), "revise"); // today would slide back too
+assert.equal(Glide.decideOnFix(-900, -700), "snap");
+assert.equal(Glide.decideOnFix(-40, -40), Glide.onNewFix(-40)); // no shrink: today's rule
+
 // Head start: scaled down only when the bus was slower than the shadow's pace.
 assert.equal(Glide.headStartAgeS(25, 7, 3.5), 12.5);
 assert.equal(Glide.headStartAgeS(25, 7, 10), 25); // faster than pace: never more than today

@@ -208,6 +208,26 @@ var Glide = (function () {
   }
 
   /**
+   * onNewFix for a fix whose head start headStartAgeS shrank.
+   *
+   * gapScaled  gap to the aim the pin will now follow (shrunk head start)
+   * gapFull    gap to the aim with the full head start, as before shrinking
+   *
+   * Why: onNewFix's hold assumes each fix gets the same head start as the
+   * last. When the head start shrinks between fixes, the aim drops back, and
+   * judged against it a pin that glided its leash past a slowing bus slid
+   * back 100-200 m (live, 1 Dec 2026: 15% of fixes vs 5% on main). So the
+   * slide-back decision uses the full aim, exactly as before; a pin ahead of
+   * the shrunk aim but not ahead enough to slide back by that rule holds,
+   * waiting for the slower bus. A pin behind the shrunk aim catches up as usual.
+   */
+  function decideOnFix(gapScaled, gapFull) {
+    if (gapScaled >= 0) return onNewFix(gapScaled);
+    if (gapFull >= 0) return "hold";
+    return onNewFix(gapFull);
+  }
+
+  /**
    * Signed metres to move the pin forward this tick (negative = back) while
    * revising: an even share of the gap, so the pin lands on its aim by the
    * deadline even though the aim keeps moving. An overdue revision lands on it.
@@ -352,6 +372,7 @@ var Glide = (function () {
     aimTravelled: aimTravelled,
     CATCHUP_S: CATCHUP_S,
     onNewFix: onNewFix,
+    decideOnFix: decideOnFix,
     REVISE_S: REVISE_S,
     HOLD_AHEAD_M: HOLD_AHEAD_M,
     GLIDE_LEASH_M: GLIDE_LEASH_M,
