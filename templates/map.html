@@ -368,9 +368,10 @@
       // lat/lon is what keeps the pin on the route instead of cutting corners.
       //
       // marker._left  metres the visible pin has left to drive
-      // marker._glide { path, from, stop, d0, t0, tA, cap } — d0 is the fix's road
+      // marker._glide { path, from, stop, d0, t0, tA, cap, seen } — d0 is the fix's road
       //               distance to the stop; t0/tA as in Glide.shadowTravelled;
-      //               cap is the metres from the fix the pin may reach
+      //               cap is the metres from the fix the pin may reach;
+      //               seen is when a poll first showed this fix
       function anchor(marker, fix, row, now) {
         var raw = row.getAttribute("data-path");
         var arrival = parseInt(row.getAttribute("data-arrival"), 10);
@@ -401,7 +402,15 @@
         // The fix is already FIX_AGE_MS old (see Glide.fixAgeS), so the
         // shadow starts from when the bus was there, not from now. By now it
         // has driven on: that is where the bus most likely is.
-        var t0 = now - FIX_AGE_MS;
+        // How far it drove is guessed at LTA's pace, which at peak overstates
+        // a crawling bus. So the head start is shrunk by how fast the bus
+        // really went between its previous fix and this one (see
+        // Glide.headStartAgeS). No previous fix, or another vehicle: as before.
+        var measured = old && old.seen && old.stop.equals(stop)
+          ? Glide.measuredSpeedMps(old.d0, d0, now - old.seen) : NaN;
+        var budgetS = (arrival - (now - FIX_AGE_MS)) / 1000;
+        var pace = budgetS > 0 ? d0 / budgetS : Infinity;
+        var t0 = now - Glide.headStartAgeS(FIX_AGE_MS / 1000, pace, measured) * 1000;
         var likelyLeft = d0 - Glide.shadowTravelled(d0, t0, arrival, now);
         // The leash belongs to this fix: the pin may glide at most
         // GLIDE_LEASH_M past where it puts the bus, however long the next fix
@@ -474,7 +483,7 @@
           marker._reviseUntil = decision === "revise" ? now + Glide.REVISE_S * 1000 : 0;
         }
 
-        marker._glide = { path: path, from: fix, stop: stop, d0: d0, t0: t0, tA: arrival, cap: cap };
+        marker._glide = { path: path, from: fix, stop: stop, d0: d0, t0: t0, tA: arrival, cap: cap, seen: now };
 
         // The selected bus's ring moves to where this fix put it; the tick
         // restarts the grey line from there.

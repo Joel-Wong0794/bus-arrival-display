@@ -232,7 +232,7 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 
 | Rule | Value | Why |
 | --- | --- | --- |
-| Fix age | 15 s + half the poll interval (25 s at 20 s polls), at most 30 s | A fix is old before the page sees it; the shadow starts from when the bus was there, so the pin is drawn where it likely is now, not where it was. The 15 s (`LTA_LAG_S` in `static/glide.js`) is tuned by eye: 5 s, then 10 s, still left pins trailing buses on the ground |
+| Fix age | 15 s + half the poll interval (25 s at 20 s polls), at most 30 s | A fix is old before the page sees it; the shadow starts from when the bus was there, so the pin is drawn where it likely is now, not where it was. The 15 s (`LTA_LAG_S` in `static/glide.js`) is tuned by eye: 5 s, then 10 s, still left pins trailing buses on the ground. Shrunk when the bus covered less ground than LTA's pace between its last two fixes, so a crawling bus at peak isn't drawn ahead |
 | Pace | road distance to stop ÷ time LTA says remains | Pin arrives when the countdown says it will |
 | Speed ceiling | 60 km/h | An "Arr" ETA for a bus 1 km out must not fling the pin across the map |
 | Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA says the bus is due (its own time, not the tile's buffered "Arr"), the pin pulls in |
