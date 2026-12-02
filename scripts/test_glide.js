@@ -194,4 +194,44 @@ assert.equal(Glide.stopsToGo(stopsM, 401, 1000), 2);
 // Past the last one: your stop is next. Your own stop is never counted.
 assert.equal(Glide.stopsToGo(stopsM, 850, 1000), 0);
 
+// Measured speed: road metres the bus closed on the stop over a window of fixes.
+assert.equal(Glide.MIN_MEASURE_MS, 45000);
+assert.equal(Glide.SPEED_WINDOW_MS, 90000);
+assert.equal(Glide.JITTER_M, 15);
+assert.equal(Glide.measuredSpeedMps(500, 400, 50000), 2);
+// One 20-40 s interval is ~0 (stopped) or cruising speed, never LTA's average.
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(500, 400, 20000)));
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(400, 450, 60000))); // moved away: other vehicle
+assert.ok(Number.isNaN(Glide.measuredSpeedMps(NaN, 400, 60000)));
+assert.equal(Glide.measuredSpeedMps(5400, 400, 60000), Glide.MAX_SPEED_MPS); // capped
+assert.equal(Glide.measuredSpeedMps(400, 400, 60000), 0); // dwelling
+assert.equal(Glide.measuredSpeedMps(400, 403, 60000), 0); // GPS wobble on a stopped bus: still stopped
+
+// Over the window: the oldest fix no older than SPEED_WINDOW_MS. hist is
+// [[seenMs, leftM], ...], oldest first.
+const hist = [[s(-120), 1000], [s(-80), 700], [s(-40), 650]];
+assert.equal(Glide.windowSpeedMps(hist, 500, s(0)), 2.5); // from the -80 s fix: 200 m in 80 s
+assert.ok(Number.isNaN(Glide.windowSpeedMps([[s(-30), 600]], 500, s(0)))); // too short yet
+assert.ok(Number.isNaN(Glide.windowSpeedMps([], 500, s(0))));
+assert.ok(Number.isNaN(Glide.windowSpeedMps([[s(-200), 900]], 500, s(0)))); // all too old
+
+// decideOnFix(gapScaled, gapFull): gaps to the aim with the shrunk head start
+// and with today's full one (gapFull >= gapScaled). Back-slides happen only
+// where today's rule would slide back; otherwise an ahead pin waits.
+assert.equal(Glide.decideOnFix(50, 120), "revise"); // behind both: catch up
+assert.equal(Glide.decideOnFix(2000, 2100), "snap"); // far behind
+assert.equal(Glide.decideOnFix(-50, 30), "hold"); // between the two aims: wait, never slide back
+assert.equal(Glide.decideOnFix(-200, -50), "hold"); // ahead, but within today's hold
+assert.equal(Glide.decideOnFix(-300, -150), "revise"); // today would slide back too
+assert.equal(Glide.decideOnFix(-900, -700), "snap");
+assert.equal(Glide.decideOnFix(-40, -40), Glide.onNewFix(-40)); // no shrink: today's rule
+
+// Head start: scaled down only when the bus was slower than the shadow's pace.
+assert.equal(Glide.headStartAgeS(25, 7, 3.5), 12.5);
+assert.equal(Glide.headStartAgeS(25, 7, 10), 25); // faster than pace: never more than today
+assert.equal(Glide.headStartAgeS(25, 7, 0), 0); // dwelling: start on the fix
+assert.equal(Glide.headStartAgeS(25, 7, NaN), 25); // no measurement: today's behaviour
+assert.equal(Glide.headStartAgeS(25, 0, 3), 25); // nonsense pace: today's behaviour
+assert.equal(Glide.headStartAgeS(25, Infinity, Glide.MAX_SPEED_MPS / 2), 12.5); // due ETA: vs the cap
+
 console.log("glide.js: all checks passed");

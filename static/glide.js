@@ -71,6 +71,73 @@ var Glide = (function () {
     return Math.min(MAX_FIX_AGE_S, LTA_LAG_S + poll);
   }
 
+  // That head start is driven at LTA's pace, and LTA_LAG_S was tuned on
+  // off-peak rides. At peak a crawling bus covers far less than LTA's pace
+  // says, so every fresh fix started the pin well ahead of the real bus
+  // (ride report, 1 Dec 2026). The bus's own recent fixes say how fast it
+  // has really been going; headStartAgeS shrinks the head start to match.
+  //
+  // Measured over a window, not one interval: a single 20-40 s interval of a
+  // stop-and-go bus is either ~0 (stopped) or 13-15 m/s (driving), never
+  // LTA's 3-5 m/s average. Compared against that average, one interval
+  // shrank the head start for on-time buses too, and a bus that just stopped
+  // dropped its head start to 0, pulling the pin back 150 m+ (review, 1 Dec
+  // 2026). Over 45-90 s, stops average out as they do in LTA's pace, and the
+  // head start changes gently from one fix to the next.
+  var SPEED_WINDOW_MS = 90000;
+  var MIN_MEASURE_MS = 45000;
+
+  // A stopped bus's fixes wobble a few metres along the road. Up to this far
+  // further from the stop counts as standing still; beyond it, the fix is a
+  // different vehicle after LTA's rank shift.
+  var JITTER_M = 15;
+
+  /**
+   * Metres per second the bus closed on the stop between an earlier fix and
+   * this one.
+   *
+   * prevLeftM, leftM  road metres to the stop at the earlier and new fix
+   * dtMs              time between the polls that first saw each fix
+   *
+   * NaN (no measurement) when the fixes span less than MIN_MEASURE_MS, or the
+   * new fix is more than JITTER_M further from the stop. Capped at
+   * MAX_SPEED_MPS like the shadow.
+   */
+  function measuredSpeedMps(prevLeftM, leftM, dtMs) {
+    var progress = prevLeftM - leftM;
+    if (!(dtMs >= MIN_MEASURE_MS) || !(progress >= -JITTER_M)) return NaN;
+    return Math.min(MAX_SPEED_MPS, Math.max(0, progress) / (dtMs / 1000));
+  }
+
+  /**
+   * Speed over the window: from the oldest fix in `hist` no older than
+   * SPEED_WINDOW_MS to this one. hist is [[seenMs, leftM], ...], oldest
+   * first. NaN when no fix in the window is old enough to measure from.
+   */
+  function windowSpeedMps(hist, leftM, now) {
+    for (var i = 0; i < hist.length; i++) {
+      if (now - hist[i][0] <= SPEED_WINDOW_MS) {
+        return measuredSpeedMps(hist[i][1], leftM, now - hist[i][0]);
+      }
+    }
+    return NaN;
+  }
+
+  /**
+   * Seconds of head start to give a fresh fix: ageS (from fixAgeS), scaled
+   * down by how much slower the bus really went than the shadow would drive.
+   * Never scaled up. Without a usable measurement, ageS unchanged.
+   *
+   * paceMps is LTA's pace (Infinity for an ETA already due); the shadow never
+   * exceeds MAX_SPEED_MPS, so that is the speed compared against. It is
+   * worked out from the unscaled head start, so it reads slightly slow: a
+   * rough comparison, not an exact one.
+   */
+  function headStartAgeS(ageS, paceMps, measuredMps) {
+    if (!isFinite(measuredMps) || !(paceMps > 0)) return ageS;
+    return ageS * Math.min(1, measuredMps / Math.min(paceMps, MAX_SPEED_MPS));
+  }
+
   // Seconds the visible pin takes to close most of its gap to the shadow, so a
   // corrected fix is a quick slide rather than a jerk.
   var CATCHUP_S = 2;
@@ -138,6 +205,26 @@ var Glide = (function () {
     if (gap > SNAP_AHEAD_M || gap < -SNAP_BEHIND_M) return "snap";
     if (gap <= 0 && gap >= -HOLD_AHEAD_M) return "hold";
     return "revise";
+  }
+
+  /**
+   * onNewFix for a fix whose head start headStartAgeS shrank.
+   *
+   * gapScaled  gap to the aim the pin will now follow (shrunk head start)
+   * gapFull    gap to the aim with the full head start, as before shrinking
+   *
+   * Why: onNewFix's hold assumes each fix gets the same head start as the
+   * last. When the head start shrinks between fixes, the aim drops back, and
+   * judged against it a pin that glided its leash past a slowing bus slid
+   * back 100-200 m (live, 1 Dec 2026: 15% of fixes vs 5% on main). So the
+   * slide-back decision uses the full aim, exactly as before; a pin ahead of
+   * the shrunk aim but not ahead enough to slide back by that rule holds,
+   * waiting for the slower bus. A pin behind the shrunk aim catches up as usual.
+   */
+  function decideOnFix(gapScaled, gapFull) {
+    if (gapScaled >= 0) return onNewFix(gapScaled);
+    if (gapFull >= 0) return "hold";
+    return onNewFix(gapFull);
   }
 
   /**
@@ -272,6 +359,12 @@ var Glide = (function () {
     LTA_LAG_S: LTA_LAG_S,
     MAX_FIX_AGE_S: MAX_FIX_AGE_S,
     fixAgeS: fixAgeS,
+    MIN_MEASURE_MS: MIN_MEASURE_MS,
+    SPEED_WINDOW_MS: SPEED_WINDOW_MS,
+    JITTER_M: JITTER_M,
+    measuredSpeedMps: measuredSpeedMps,
+    windowSpeedMps: windowSpeedMps,
+    headStartAgeS: headStartAgeS,
     MAX_SPEED_MPS: MAX_SPEED_MPS,
     SNAP_BEHIND_M: SNAP_BEHIND_M,
     SNAP_AHEAD_M: SNAP_AHEAD_M,
@@ -279,6 +372,7 @@ var Glide = (function () {
     aimTravelled: aimTravelled,
     CATCHUP_S: CATCHUP_S,
     onNewFix: onNewFix,
+    decideOnFix: decideOnFix,
     REVISE_S: REVISE_S,
     HOLD_AHEAD_M: HOLD_AHEAD_M,
     GLIDE_LEASH_M: GLIDE_LEASH_M,
