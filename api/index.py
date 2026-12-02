@@ -110,6 +110,9 @@ BUFFER_SECONDS = int(os.environ.get("BUFFER_SECONDS", "30"))
 # plotted. That view answers "should I leave now", so anything further out is
 # noise. A single picked stop shows everything running there.
 MAP_WINDOW_MINUTES = int(os.environ.get("MAP_WINDOW_MINUTES", "5"))
+# The same "leave now" line colours the rows and pins: amber within it, grey
+# beyond, so a 1 min bus and a 40 min bus never look alike.
+templates.env.globals["soon_minutes"] = MAP_WINDOW_MINUTES
 # Favourites live in each visitor's browser and arrive as ?stops=. Every one
 # costs a DataMall call per poll, so the list is capped.
 MAX_FAVOURITES = 6
