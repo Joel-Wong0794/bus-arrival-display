@@ -16,12 +16,13 @@
   --panel: #121a23;        /* cards, rows */
   --panel-2: #19232f;      /* raised: inputs, chips, pressed rows */
   --line: #24313f;         /* hairlines */
+  --edge: #56677d;         /* control outlines (inputs, chips, buttons): 3.3:1 on --ink, 3:1 on --panel */
   --text: #e9eef4;
   --muted: #9aa8b8;        /* 7.4:1 on --panel */
   --faint: #7a8a9d;        /* 4.9:1 on --ink: notes, timestamps */
   --amber: #ffb627;        /* on the way */
   --red: #ff5d4f;          /* arriving */
-  --cyan: #5fd4e8;         /* your stops: rings, current chip */
+  --cyan: #5fd4e8;         /* actions: current chip, buttons, focus (off the map) */
   --blue: #5b9dff;         /* you */
   --on-signal: #0b1016;    /* text on amber/red/cyan fills */
 
@@ -42,7 +43,12 @@
   padding: 0;
 }
 
-html { -webkit-text-size-adjust: 100%; }
+/* Dark-only: tells the browser so its own parts (the search box's clear
+   button, scrollbars) are drawn dark too. */
+html {
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+}
 
 body {
   background: var(--ink);
@@ -125,7 +131,7 @@ a { color: inherit; }
   gap: 6px;
   min-height: 36px;
   padding: 0 12px 0 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 999px;
   background: var(--panel-2);
   color: var(--muted);
@@ -227,7 +233,7 @@ a { color: inherit; }
   font: 16px var(--body);
   color: var(--text);
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--r-md);
   padding: 10px 12px 10px 40px;
   transition: border-color 160ms var(--ease), background 160ms var(--ease);
@@ -330,7 +336,7 @@ a { color: inherit; }
   min-height: 38px;
   max-width: 14rem;
   padding: 0 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
@@ -343,7 +349,7 @@ a { color: inherit; }
   transition: background 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease);
 }
 
-.chip:hover { color: var(--text); border-color: var(--faint); }
+.chip:hover { color: var(--text); border-color: var(--muted); }
 
 .chip[aria-current="page"] {
   background: var(--cyan);
@@ -440,6 +446,12 @@ a { color: inherit; }
 
 .map-status[hidden] { display: none; }
 
+/* OneMap's Night tiles come in full colour: blue expressways, orange MRT
+   lines, red place icons. Muted here (tiles only, not the pins or route
+   above them), so red, amber and white on the map always mean a bus or
+   your stop. */
+.leaflet-tile-pane { filter: saturate(0.45) brightness(0.9); }
+
 .map-status::before {
   content: "";
   flex: none;
@@ -472,6 +484,14 @@ a { color: inherit; }
 
 .bus-pin.arriving { background: var(--red); }
 .bus-pin.soon { background: var(--amber); }
+
+/* Later than the "leave now" window: a dark plate with a grey rim, present
+   on the map but quiet beside the amber and red ones. */
+.bus-pin.later {
+  background: var(--panel-2);
+  border-color: var(--muted);
+  color: var(--text);
+}
 
 /* The tapped bus: a white rim lifts it off its own bright route line. */
 .bus-pin.selected {
@@ -520,6 +540,7 @@ a { color: inherit; }
 
 .route-ahead.soon { stroke: var(--amber); }
 .route-ahead.arriving { stroke: var(--red); }
+.route-ahead.later { stroke: var(--text); stroke-opacity: 0.85; }
 
 .route-stop {
   stroke: var(--ink);
@@ -562,6 +583,11 @@ a { color: inherit; }
 .bus-card .plate { height: 38px; font-size: 1.3rem; }
 .bus-card .plate.soon { background: var(--amber); }
 .bus-card .plate.arriving { background: var(--red); }
+.bus-card .plate.later {
+  background: var(--panel-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
 
 .bus-card-text { min-width: 0; }
 
@@ -572,9 +598,14 @@ a { color: inherit; }
   white-space: nowrap;
 }
 
+/* One line, like the list row it copies: wrapping to two or three lines
+   made the card cover ~40% of the map on a phone. */
 .bus-card-sub {
   font-size: 0.82rem;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bus-card-route {
@@ -612,12 +643,14 @@ a { color: inherit; }
   stroke-linecap: round;
 }
 
-/* Your stop(s): a ring, so it reads as a place, never as another vehicle. */
+/* Your stop(s): a ring, so it reads as a place, never as another vehicle.
+   White, not cyan: the map's expressways and water are blue-cyan, and a
+   cyan ring sitting on one disappeared into it. */
 .stop-pin {
   border-radius: 50%;
   background: var(--ink);
-  border: 4px solid var(--cyan);
-  box-shadow: 0 0 0 3px rgba(11, 16, 22, 0.9), 0 0 0 7px rgba(95, 212, 232, 0.28);
+  border: 4px solid var(--text);
+  box-shadow: 0 0 0 3px rgba(11, 16, 22, 0.9), 0 0 0 7px rgba(233, 238, 244, 0.25);
 }
 
 /* You, from the phone's GPS: a white-rimmed blue dot like a maps app's own. */
@@ -714,7 +747,7 @@ a { color: inherit; }
 
 .leaflet-touch .leaflet-bar,
 .leaflet-bar {
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--r-sm);
   overflow: hidden;
 }
@@ -877,6 +910,32 @@ a { color: inherit; }
   letter-spacing: 0.02em;
 }
 
+/* Later than the "leave now" window: no signal colour at all, so amber
+   and red are left meaning "go". */
+.bus-row.later .plate {
+  background: var(--panel-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+/* Grey, not white: white is brighter than amber and would pull the eye
+   to the buses that matter least. */
+.bus-row.later .eta-num { color: var(--muted); }
+
+/* No GPS fix, so no pin to open: a dashed outline in the tier's colour
+   rather than a filled plate. Dashed reads as "no signal", and stays
+   quieter than the rows you can tap. */
+.bus-row.untracked .plate {
+  background: transparent;
+  box-shadow: none;
+  outline: 2px dashed currentColor;
+  outline-offset: -2px;
+}
+
+.bus-row.soon.untracked .plate { color: var(--amber); }
+.bus-row.arriving.untracked .plate { color: var(--red); }
+.bus-row.later.untracked .plate { color: var(--faint); }
+
 .bus-empty {
   padding: 16px;
   background: var(--panel);
@@ -946,11 +1005,13 @@ a { color: inherit; }
 
 /* ---- Legend ------------------------------------------------------------- */
 
+/* Right under the map it explains, not after a list that can run to 30
+   rows. */
 .legend {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 16px;
-  padding: 18px 2px 0;
+  padding: 10px 2px 0;
   font-size: 0.8rem;
   color: var(--faint);
 }
@@ -972,7 +1033,8 @@ a { color: inherit; }
 
 .key.arriving { background: var(--red); }
 .key.soon { background: var(--amber); }
-.key.place { border: 3px solid var(--cyan); border-radius: 50%; }
+.key.later { background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--muted); }
+.key.place { border: 3px solid var(--text); border-radius: 50%; }
 .key.you { background: var(--blue); border-radius: 50%; box-shadow: 0 0 0 2px var(--text) inset; }
 .key.pick { background: #d9dde2; }
 .key.route { width: 16px; height: 4px; border-radius: 2px; background: var(--amber); }

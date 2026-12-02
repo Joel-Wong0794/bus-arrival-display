@@ -31,10 +31,12 @@
 {% if near %}
 <ul class="bus-list">
   {% for bus in near %}
-  {% set tier = "arriving" if bus.minutes == 0 else "soon" %}
+  {# Three tiers, like a stop's LED panel: red arriving, amber soon enough to
+     walk for, grey for later. Colour only where acting on it matters. #}
+  {% set tier = "arriving" if bus.minutes == 0 else "soon" if bus.minutes <= soon_minutes else "later" %}
   {# The map reads its markers off these rows, so one poll feeds both. #}
   <li
-    class="bus-row {{ tier }}"
+    class="bus-row {{ tier }}{% if bus.lat is none %} untracked{% endif %}"
     data-key="{{ bus.key }}"
     data-no="{{ bus.service_no }}"
     data-stop="{{ bus.stop_name }} ({{ bus.stop_code }})"
@@ -45,6 +47,9 @@
     data-lon="{{ bus.lon }}"
     data-distance="{{ bus.distance }}"
     tabindex="0"
+    {# Announced as pressable; its name stays the row's own words (number,
+       destination, ETA), which an aria-label would replace. #}
+    role="button"
     {# Glide inputs: where the pin is heading and when LTA says it gets
        there. Absent when the stop has no known position — the pin then sits
        on its GPS fix and nothing moves between polls. #}

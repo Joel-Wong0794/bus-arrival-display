@@ -133,14 +133,15 @@ The result is deliberately conservative, not "accurate". A countdown reading "2 
 
 ## Reading the Page
 
-Two colours carry the meaning, on the pins and in the list alike — the amber and red of the LED panels at Singapore bus stops:
+Two colours carry the meaning, on the pins and in the list alike — the amber and red of the LED panels at Singapore bus stops — and only for buses worth acting on:
 
 | Colour | Meaning |
 | ------ | ------- |
 | Red    | "Arr" — inside the buffer band |
-| Amber  | On the way |
+| Amber  | Within `MAP_WINDOW_MINUTES` (5 min by default), the same "leave now" line the favourites view uses |
+| Grey   | Later than that: a dark plate and a grey countdown, no signal colour |
 
-Colour is never the only signal: an arriving bus also reads **Arr** instead of a number. Each list row is a route plate (the service number, filled with its colour), the destination, then a small line with the stop it is due at (favourites view), its distance, crowding and vehicle type, and the countdown on the right. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
+Colour is never the only signal: an arriving bus also reads **Arr** instead of a number. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is a route plate (the service number, filled with its colour), the destination, then a small line with the stop it is due at (favourites view), its distance, crowding and vehicle type, and the countdown on the right. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
 
 The page uses Barlow and Barlow Condensed from Google Fonts — typefaces drawn from road signage — and falls back to system fonts if they cannot load.
 

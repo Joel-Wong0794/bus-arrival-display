@@ -74,6 +74,15 @@ assert 'data-mode="stop"' in page and 'id="star"' in page
 assert 'class="eyebrow-road"> · ' + index.stop_road("84009") in page
 assert 'class="plate">10<' in page and "Next buses" in page
 
+# Colour tiers: amber only within the "leave now" window (MAP_WINDOW_MINUTES),
+# grey beyond it. Both fake buses have no GPS fix, so both rows are marked
+# untracked (outlined plate) and neither is announced as a button.
+assert 'class="bus-row soon untracked"' in page
+assert 'data-tier="soon"' in page and 'role="button"' not in page
+later = client.get("/map?stop=11119").text
+assert 'class="bus-row later untracked"' in later and 'data-tier="later"' in later
+assert f"Within {index.MAP_WINDOW_MINUTES} min" in later and "Later</span>" in later
+
 # Asset URLs stay relative, exactly as Flask wrote them: an absolute http://
 # URL would be blocked as mixed content on the https site. Each carries a
 # version from the file's own bytes: phones cache static files for an hour,
@@ -202,6 +211,8 @@ assert sorted(calls) == ["11119", "84009"], calls
 assert 'data-mode="favourites"' in page and "2 saved stops" in page
 assert 'class="plate">10<' in page and 'class="plate">20<' not in page
 assert "After that:" in page and "<strong>20</strong> in 9 min" in page
+# Favourites list only buses within the window, so the legend has no grey key.
+assert "Later</span>" not in page
 
 # Nothing within the window: the list and the map pill both say what is next.
 listing = client.get("/map-list?stops=11119").text
