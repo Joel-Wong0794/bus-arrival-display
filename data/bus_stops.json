@@ -968,8 +968,8 @@
 "06131": {
 "name": "Aft Blk 87",
 "road": "Zion Rd",
-"lat": 1.291525,
-"lon": 103.832228
+"lat": 1.291722,
+"lon": 103.832065
 },
 "06141": {
 "name": "Havelock Stn Exit 5",
@@ -2456,8 +2456,8 @@
 "11481": {
 "name": "Queenstown Lib",
 "road": "Margaret Dr",
-"lat": 1.298115,
-"lon": 103.806005
+"lat": 1.298159,
+"lon": 103.805899
 },
 "11489": {
 "name": "Blk 30",
@@ -4106,8 +4106,8 @@
 "17171": {
 "name": "Clementi Stn Exit A/Mall",
 "road": "C'wealth Ave West",
-"lat": 1.315334,
-"lon": 103.764861
+"lat": 1.315024,
+"lon": 103.765031
 },
 "17179": {
 "name": "Clementi Stn Exit B",
@@ -8636,8 +8636,8 @@
 "27231": {
 "name": "Wee Kim Wee Sch of C&I",
 "road": "Nanyang Dr",
-"lat": 1.34208,
-"lon": 103.679223
+"lat": 1.34228,
+"lon": 103.679184
 },
 "27241": {
 "name": "SPMS",
@@ -18812,14 +18812,14 @@
 "58181": {
 "name": "Police Drv Circuit",
 "road": "Admiralty Rd West",
-"lat": 1.459643,
-"lon": 103.826257
+"lat": 1.459646,
+"lon": 103.826303
 },
 "58189": {
 "name": "Opp Police Drv Circuit",
 "road": "Admiralty Rd West",
-"lat": 1.459154,
-"lon": 103.826012
+"lat": 1.459139,
+"lon": 103.826011
 },
 "58191": {
 "name": "Aft Wellington Rd",
@@ -20624,8 +20624,8 @@
 "62081": {
 "name": "Opp Bartley Chr Ch",
 "road": "Bartley Rd",
-"lat": 1.34377,
-"lon": 103.877898
+"lat": 1.34352,
+"lon": 103.87813
 },
 "62089": {
 "name": "Bartley Chr Ch",
@@ -22685,6 +22685,18 @@
 "lat": 1.390669,
 "lon": 103.886047
 },
+"65901": {
+"name": "Blk 229A",
+"road": "Sumang Lane",
+"lat": 1.40262,
+"lon": 103.8919
+},
+"65909": {
+"name": "Blk 231B",
+"road": "Sumang Lane",
+"lat": 1.402581,
+"lon": 103.8915
+},
 "66009": {
 "name": "Serangoon Int",
 "road": "S'goon Ave 2",
@@ -23846,8 +23858,8 @@
 "67471": {
 "name": "Layar Stn Exit B",
 "road": "Sengkang West Ave",
-"lat": 1.392186,
-"lon": 103.880181
+"lat": 1.392223,
+"lon": 103.88005
 },
 "67479": {
 "name": "Layar Stn Exit A/Blk 417A",
