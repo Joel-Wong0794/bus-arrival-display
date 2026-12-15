@@ -177,6 +177,8 @@ It downloads from [sgbusdata](https://github.com/cheeaun/sgbusdata) on GitHub (~
 
 The file holds a name, **road and position** per stop — `{"name": ..., "road": ..., "lat": ..., "lon": ...}` — since the `BusStops` response carries coordinates in the same rows the names come from. Positions are what let the page find the stop nearest you and measure distance from a selected one.
 
+**Automatic refresh.** `.github/workflows/refresh-bus-data.yml` runs both scripts on the 1st of each month (04:00 Singapore time) and opens a pull request if the data changed, after the offline checks that read these files pass. It needs the repo secret `API_KEY` (the DataMall key) and Actions allowed to create pull requests. Merging the PR deploys. Run it early from the Actions tab.
+
 A file predating that change (plain `"Hotel Grand Pacific"` values) is read without complaint; those features simply stay switched off until it is regenerated. The script prints how many stops came back without coordinates — anything other than a small number means the `Latitude`/`Longitude` fields have been renamed upstream.
 
 A stale or missing file degrades rather than breaks: an unknown code falls back to displaying the raw code, and if the file is absent entirely every destination does. `vercel.json` includes `data/**` so the file ships with the function.

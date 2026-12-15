@@ -1,0 +1,90 @@
+# Monthly refresh of the baked reference data (data/bus_stops.json, data/bus_routes.json).
+#
+# It runs the same two scripts you would run by hand, and if anything changed it
+# opens a pull request for a person to read and merge. It never pushes to main:
+# a merge is what triggers the Vercel deploy, so that stays a human decision.
+#
+# One-time setup in the GitHub repo:
+#   1. Settings > Secrets and variables > Actions > New repository secret:
+#      API_KEY = your LTA DataMall AccountKey (the same one as in .env).
+#   2. Settings > Actions > General > Workflow permissions: "Read and write
+#      permissions", and tick "Allow GitHub Actions to create and approve pull requests".
+#
+# Run it now from the Actions tab > "Refresh bus data" > Run workflow.
+
+name: Refresh bus data
+
+on:
+  schedule:
+    - cron: "0 20 1 * *" # 20:00 UTC on the 1st = 04:00 Singapore time
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: data/refresh-bus-data
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - run: pip install -r requirements-dev.txt
+
+      # About ten sequential requests to LTA (500 stops a page): not a burst.
+      - name: Fetch stops from LTA DataMall
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: python scripts/fetch_bus_stops.py
+
+      # No LTA key needed: the route lines come from the public sgbusdata repo.
+      - name: Fetch routes from sgbusdata
+        run: python scripts/fetch_bus_routes.py
+
+      - name: Stop here if nothing changed
+        id: diff
+        run: |
+          if git diff --quiet -- data; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Data is already up to date."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --shortstat -- data
+          fi
+
+      # The same offline checks that read the real data files. They fail the run,
+      # so a bad fetch never becomes a pull request.
+      - name: Check the new data
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          python scripts/test_stops_json.py
+          python scripts/test_map_views.py
+          python scripts/test_route_path.py
+          python scripts/test_nearest_stop.py
+
+      - name: Open or update the pull request
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add data
+          git commit -m "Refresh bus stop and route data"
+          git push --force origin "$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$BRANCH" \
+              --title "Refresh bus stop and route data" \
+              --body "Monthly refresh from scripts/fetch_bus_stops.py (LTA DataMall) and scripts/fetch_bus_routes.py (sgbusdata).
+
+          The offline checks that read these files passed in the workflow. Look at the file diff for added, renamed or removed stops before merging. Merging deploys to Vercel."
+          fi
