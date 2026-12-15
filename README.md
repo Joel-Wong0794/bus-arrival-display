@@ -94,6 +94,10 @@ session.
   a browser that blocks storage or location each disable only the feature
   that needs them rather than taking down the page.
 
+## Arrivals as data
+
+`GET /arrivals.json?stop=28561&services=49,334` returns one stop's next arrivals for the home screen widget. `services` is optional. Each arrival is epoch milliseconds with `BUFFER_SECONDS` already taken off. A bad stop code is a 400 and an upstream failure a 502.
+
 ## Setup
 
 1. **Get an API key** from LTA DataMall (https://datamall.lta.gov.sg/content/datamall/en.html). Free tier has plenty of quota for polling every 20s.
