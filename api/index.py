@@ -1315,6 +1315,40 @@ def stop_list():
     return JSONResponse({"stops": STOP_LIST}, headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/arrivals.json")
+async def arrivals_json(stop: str = "", services: str = ""):
+    """One stop's next arrivals as data, for the home screen widget.
+
+    ?services=49,334 keeps only those, in that order; one with nothing running
+    is left out. Each arrival is epoch milliseconds with BUFFER_SECONDS already
+    taken off, so a clock time printed from it errs early, like the countdowns.
+    """
+    code = valid_stop_code(stop)
+    if not code:
+        return JSONResponse({"error": "stop must be a 5-digit code"}, status_code=400)
+    [result] = await fetch_stops(datetime.now(SGT), [(code, stop_name(code))])
+    if result["error"]:
+        return JSONResponse({"error": "arrivals unavailable"}, status_code=502)
+    running = dict(result["services"])
+    wanted = [n.strip() for n in services.split(",") if n.strip()] or list(running)
+    return JSONResponse(
+        {
+            "stop": code,
+            "name": result["name"],
+            "services": [
+                {
+                    "no": no,
+                    "destination": running[no][0]["destination"],
+                    "arrivals": [b["arrival_ms"] - BUFFER_SECONDS * 1000 for b in running[no]],
+                }
+                for no in wanted
+                if no in running
+            ],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/route.json")
 def route_json(service: str = "", pattern: str = ""):
     """One service's road line and its stops, for drawing a tapped bus's route.
