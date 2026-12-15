@@ -6,13 +6,14 @@ import json
 import math
 import os
 import pathlib
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
 import httpx2
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -1313,6 +1314,55 @@ def stop_list():
     and the function itself is rarely asked.
     """
     return JSONResponse({"stops": STOP_LIST}, headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _service_order(service: str) -> tuple[int, str]:
+    """2, 10, 10A, ... then names with no number."""
+    digits = re.match(r"\d*", service).group()
+    return (int(digits) if digits else 10_000, service)
+
+
+def _build_stops_tsv() -> str:
+    """One line per stop: code, name, road, services (comma separated), tab separated.
+
+    What the Android widget's settings screen searches. It downloads this once
+    a week and keeps its own copy, so new stops reach phones without a new app.
+    Built once at import from the same BUS_STOPS and BUS_ROUTES as everything
+    else here, so it cannot drift from the map's picker.
+    """
+    services_at: dict[str, set[str]] = {}
+    for service, patterns in BUS_ROUTES.items():
+        if not isinstance(patterns, list):  # the file also carries notes about itself
+            continue
+        for pattern in patterns:
+            for code, _metres in pattern["stops"]:
+                services_at.setdefault(code, set()).add(service)
+    lines = [
+        "\t".join([
+            code,
+            stop["name"],
+            stop.get("road") or "",
+            ",".join(sorted(services_at.get(code, ()), key=_service_order)),
+        ])
+        for code, stop in sorted(BUS_STOPS.items())
+    ]
+    return "\n".join(lines) + "\n"
+
+
+STOPS_TSV = _build_stops_tsv()
+
+
+@app.get("/stops.tsv")
+def stops_tsv():
+    """Every stop with its road and the services that call there, as tab separated text.
+
+    Static for the life of the bake, so cached for a day like /stops.json.
+    """
+    return PlainTextResponse(
+        STOPS_TSV,
+        media_type="text/tab-separated-values; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/arrivals.json")
