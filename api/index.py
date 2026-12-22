@@ -101,10 +101,8 @@ SGT = timezone(timedelta(hours=8))
 
 API_KEY = os.environ["API_KEY"]
 REFRESH_SECONDS = int(os.environ.get("REFRESH_SECONDS", "20"))
-# Deliberate safety margin shaved off every ETA, so the tile errs towards
-# "leave now" rather than "you have time". Not a staleness correction — the
-# client counts down continuously, so it is independent of REFRESH_SECONDS.
-# Combined with flooring, 30 here means anything under 1m30s shows as "Arr".
+# Safety margin taken off the times in /arrivals.json only, so the home screen
+# widget errs towards "leave now". The web page shows LTA's own time.
 BUFFER_SECONDS = int(os.environ.get("BUFFER_SECONDS", "30"))
 
 # In the favourites view, only buses arriving within this many minutes get
@@ -114,6 +112,10 @@ MAP_WINDOW_MINUTES = int(os.environ.get("MAP_WINDOW_MINUTES", "5"))
 # The same "leave now" line colours the rows and pins: amber within it, grey
 # beyond, so a 1 min bus and a 40 min bus never look alike.
 templates.env.globals["soon_minutes"] = MAP_WINDOW_MINUTES
+# This server's clock in epoch ms, read as the list is drawn. The browser sets
+# it against the phone's clock, so a wrong phone clock can't skew a countdown.
+# A function, not a value: LTA may take seconds to answer before the drawing.
+templates.env.globals["server_now_ms"] = lambda: int(time.time() * 1000)
 # Favourites live in each visitor's browser and arrive as ?stops=. Every one
 # costs a DataMall call per poll, so the list is capped.
 MAX_FAVOURITES = 6
@@ -941,10 +943,10 @@ async def get_bus_arrival(
                     # Floor, not round: "2 min" must mean at least 2 minutes, so
                     # the error always lands in the rider's favour. Clamped at 0
                     # so a departed bus reads "Arr" rather than a negative count.
-                    "minutes": max(0, int((seconds - BUFFER_SECONDS) // 60)),
+                    "minutes": max(0, int(seconds // 60)),
                     "arrival_ms": int(eta_time.timestamp() * 1000),
                     "raw": arrival,
-                    # Unbuffered, so the debug view shows what the feed actually said.
+                    # Unrounded, so the debug view shows what the feed actually said.
                     "exact_minutes": seconds / 60,
                     "monitored": next_bus.get("Monitored"),
                     "destination": destination_label(next_bus),
@@ -1024,9 +1026,8 @@ def collect_map_buses(
                     "distance": None,
                     "destination": bus["destination"],
                     "type_label": bus["type_label"],
-                    # Unbuffered LTA estimate: the glide paces the pin to reach
-                    # the stop when LTA says it will, not when the buffered
-                    # tile says. The buffer is a display margin, not a forecast.
+                    # LTA's own estimate: what the browser counts down to, and
+                    # what the glide paces the pin to reach the stop at.
                     "arrival_ms": bus["arrival_ms"],
                     "stop_lat": target[0] if target else None,
                     "stop_lon": target[1] if target else None,
@@ -1063,7 +1064,7 @@ def collect_map_buses(
                 if origin is not None and origin == target and path and len(path) > 2:
                     row["distance"] = format_distance(path[-1][2]) + " by road"
                 rows.append(row)
-    rows.sort(key=lambda row: row["minutes"])
+    rows.sort(key=lambda row: row["arrival_ms"])
     return rows
 
 
@@ -1112,8 +1113,20 @@ def base_context(now: datetime) -> dict:
         "focus_lat": None,
         "focus_lon": None,
         "window_minutes": None,
+        "failed_stops": [],
+        "unavailable": False,
         "updated_at": now.strftime("%H:%M:%S"),
     }
+
+
+def failures(stops_data: list[dict]) -> dict:
+    """Which stops LTA did not answer for, and whether that was all of them.
+
+    Kept apart from "no buses", which is an answer: a page that says nothing is
+    running when LTA is down sends people home for no reason.
+    """
+    names = [stop["name"] for stop in stops_data if stop["error"]]
+    return {"failed_stops": names, "unavailable": len(names) == len(stops_data)}
 
 
 def place_of(code: str) -> dict | None:
@@ -1143,6 +1156,7 @@ async def stop_context(now: datetime, code: str) -> dict:
     place = place_of(code)
     return {
         **base_context(now),
+        **failures(stops_data),
         "mode": "stop",
         "selected": {"code": code, "name": stop_name(code), "road": stop_road(code)},
         "near": buses,
@@ -1166,7 +1180,7 @@ async def favourites_context(now: datetime, codes: list[str]) -> dict:
     buses = []
     for stop in stops_data:
         buses.extend(collect_map_buses([stop], stop_position(stop["code"])))
-    buses.sort(key=lambda bus: bus["minutes"])
+    buses.sort(key=lambda bus: bus["arrival_ms"])
     near = [bus for bus in buses if bus["minutes"] <= MAP_WINDOW_MINUTES]
     # A service gets a row once its next bus is due soon; the rest wait their
     # turn under "After that", one mention each.
@@ -1177,6 +1191,7 @@ async def favourites_context(now: datetime, codes: list[str]) -> dict:
     first = places[0] if places else None
     return {
         **base_context(now),
+        **failures(stops_data),
         "mode": "favourites",
         "favourites": [{"code": code, "name": stop_name(code)} for code in codes],
         "near": near,
@@ -1488,6 +1503,9 @@ async def map_list(request: Request):
         request,
         "_map_list.html",
         context,
+        # LTA failed for every stop in view: htmx does not swap in an error, so
+        # the rows on screen stay and keep counting down (see map.html).
+        status_code=502 if context["unavailable"] else 200,
         headers={"Cache-Control": "no-store"},
     )
     response.headers["Server-Timing"] = server_timing(

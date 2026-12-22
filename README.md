@@ -89,8 +89,15 @@ session.
 - Static files (`/static/...`) are cached for 1 hour by the CDN and the phone.
 - Dynamic responses use `Cache-Control: no-store` so a browser does
   not reuse stale arrival data.
-- A failed bus-stop request displays that stop as unavailable without hiding
-  successful stops. Missing GPS data, weather outages, stale reference data, or
+- If LTA fails for some favourites, the others show as normal and a note names
+  the stops that did not answer. If it fails for every stop in view,
+  `/map-list` answers 502: htmx does not swap in an error, so the rows on
+  screen stay and keep counting down. A first page load has no rows to keep, so
+  it says "Arrivals are unavailable right now".
+- After 60 s without a good refresh, for that reason or because the phone is
+  offline, seconds drop to whole minutes and "Live · 23:31:42" becomes "No
+  update for 1 min". The next good refresh restores both.
+- Missing GPS data, weather outages, stale reference data, or
   a browser that blocks storage or location each disable only the feature
   that needs them rather than taking down the page.
 
@@ -104,7 +111,7 @@ session.
 2. **Copy `.env.example` to `.env`** and fill in:
    - `API_KEY` — your DataMall key
    - `REFRESH_SECONDS` — poll interval (default 20, keep it ≥ 10)
-   - `BUFFER_SECONDS` — safety margin in seconds (default 30; stacks with flooring, so anything under 1m30s shows "Arr")
+   - `BUFFER_SECONDS` — seconds taken off the times in `/arrivals.json`, for the widget (default 30)
 3. **Install**: `pip install -r requirements-dev.txt` (the app's requirements plus `uvicorn` to run it locally)
 4. **Run locally**: `uvicorn index:app --app-dir api --reload`
 5. **Visit**: http://localhost:8000
@@ -117,7 +124,7 @@ session.
 | `BUS_STOP_CODES`  | —       | Optional. Comma-separated stop codes shown by `/debug` when no `?stop=` is given. Favourites no longer come from here — see [Favourites](#favourites). |
 | `BUS_STOP_NAMES`  | —       | Optional. Display names for `BUS_STOP_CODES`, comma-separated. Falls back to the code itself if missing. |
 | `REFRESH_SECONDS` | 20      | Poll interval in seconds. Doesn't affect how fast the countdown ticks (that's 1s client-side); just how often we fetch fresh data.                                      |
-| `BUFFER_SECONDS`  | 30      | Seconds shaved off every ETA as a safety margin. Combined with floor-rounding, a 30s buffer means anything under 1m30s shows as "Arr" (red, bold). Set to 0 to disable. |
+| `BUFFER_SECONDS`  | 30      | Safety margin taken off the times in [`/arrivals.json`](#arrivals-as-data), which the home screen widget reads. The web page does not use it. Set to 0 to disable. |
 | `MAP_WINDOW_MINUTES` | 5    | Only buses arriving within this many minutes are listed and pinned in the favourites view. Picking a single stop shows everything running there. |
 | `WEATHER_API_KEY` | —       | Optional. `x-api-key` for data.gov.sg. The endpoint works without one; a key only raises the rate limit.                                                                 |
 | `WEATHER_REGION`  | `west`  | Which NEA forecast region to fall back to when no stop position is known: `north`, `south`, `east`, `west`, `central`. |
@@ -128,12 +135,25 @@ session.
 
 ## How the ETA is Computed
 
-Two safety mechanisms, both intentional:
+Every time on the page is LTA's own estimate, with nothing taken off. It gives no head start: leave at the last second and you can miss the bus. The home screen widget still takes off `BUFFER_SECONDS`, so it reads 30 s shorter than the page for the same bus.
 
-1. **Floor, not round**: `int(seconds // 60)` — a bus 1m31s away shows "1 min", not "2 min". The error always lands toward "leave now" rather than "you have time."
-2. **Buffer**: Subtracts `BUFFER_SECONDS` before flooring. A 30s buffer means the countdown errs an extra ~30s early. Combined with flooring, this pushes anything under 1m30s to "Arr".
+| Time | Shown as |
+| --- | --- |
+| Next bus, live position | Seconds: `12m 05s`, `4m 30s`, then `45s` in the last minute |
+| Next bus, no live position | Whole minutes: its time comes from the timetable and hardly moves |
+| The two later times | Whole minutes |
+| Card for a tapped bus | Seconds for a next bus, whole minutes for a later one |
+| Status line and "After that" | Whole minutes, updated at each refresh |
 
-The result is deliberately conservative, not "accurate". A countdown reading "2 min" means _at least_ 2 minutes — you might leave slightly early, but you won't miss the bus because the display said you had time.
+Times are rounded down, never up: "2 min" means _at least_ 2 minutes by LTA's estimate.
+
+**Counting to a target, not down by one.** The server sends each bus's arrival time (`data-arrival`). Four times a second the page works out `arrival - now` and redraws only what changed. It never subtracts one from the last number, because phones pause timers in the background and that count would fall behind. So the first tick after a sleep is already right. The rules are plain functions in [`static/countdown.js`](static/countdown.js); the tick in `templates/map.html` calls them.
+
+**A wrong phone clock does not matter.** Each reply carries the server's time as the list was drawn (`data-server-now`). The page compares it with the phone's clock at the moment the reply began to arrive, and adds the difference from then on.
+
+**LTA changes its mind.** Each refresh takes LTA's new time as it is. When a bus's time moves by more than 10 s, the row's grey line reads "Now 40 s later" (or "sooner") for 5 seconds. Seconds show LTA's estimate precisely; they do not make it more accurate.
+
+**Screen readers get whole minutes.** The ticking digits are hidden from them, because the card is a live region and would announce every second.
 
 ## Reading the Page
 
@@ -141,15 +161,15 @@ Two colours carry the meaning, on the pins and in the list alike — the amber a
 
 | Colour | Meaning |
 | ------ | ------- |
-| Red    | "Arr" — inside the buffer band |
-| Amber  | Within `MAP_WINDOW_MINUTES` (5 min by default), the same "leave now" line the favourites view uses |
+| Red    | Under 1 minute, then "Arr" once LTA's time is reached |
+| Amber  | From 1 minute up to `MAP_WINDOW_MINUTES` (5 by default, so up to 5m 59s), the same "leave now" line the favourites view uses |
 | Grey   | Later than that: a dark plate and a grey countdown, no signal colour |
 
-Colour is never the only signal: an arriving bus also reads **Arr** instead of a number. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is [one service](#one-row-per-service): a route plate (the service number, filled with the colour of its next bus), the destination, a small line about that next bus (the stop it is due at in the favourites view, its distance, crowding and vehicle type), its countdown on the right, and the two buses after it as smaller numbers below, each in its own colour. A smaller number with a dashed underline has no GPS fix. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
+The row, its pin and the card change colour together as the time passes, not only at a refresh. Colour is never the only signal: the time beside it says the same, ending in **Arr**. A bus shown in whole minutes reads **Arr** as soon as it is under 1 minute. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is [one service](#one-row-per-service): a route plate (the service number, filled with the colour of its next bus), the destination, a small line about that next bus (the stop it is due at in the favourites view, its distance, crowding and vehicle type), its countdown on the right, and the two buses after it as smaller numbers below, each in its own colour. A smaller number with a dashed underline has no GPS fix. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
 
 ### One row per service
 
-The question at a stop is "when is my 143?", so the list has one row per service, ordered by its next bus. Listing every bus instead gave stop 14141 41 rows for 14 services.
+The question at a stop is "when is my 143?", so the list has one row per service, ordered by its next bus's exact arrival time. The order changes only at a refresh, so rows do not move under a finger. Listing every bus instead gave stop 14141 41 rows for 14 services.
 
 - **A row is one service, at one stop, going one way.** LTA lists a service that calls at a stop in both directions twice: 123 at 14381 runs to both Bt Merah Int and Beach Stn Ter. Those are two rows, because one of them is the wrong bus.
 - **Grouping is only for display** (`group_services` in `api/index.py`). Every bus keeps its own `data-*` record, on the row or on its smaller number, and the map reads its pins from those. So a pin follows a vehicle while a row follows a service.
@@ -253,7 +273,7 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 | Fix age | 15 s + half the poll interval (25 s at 20 s polls), at most 30 s | A fix is old before the page sees it; the shadow starts from when the bus was there, so the pin is drawn where it likely is now, not where it was. The 15 s (`LTA_LAG_S` in `static/glide.js`) is tuned by eye: 5 s, then 10 s, still left pins trailing buses on the ground. Shrunk when the bus covered less ground than LTA's pace over its last 45–90 s of fixes, so a crawling bus at peak isn't drawn ahead |
 | Pace | road distance to stop ÷ time LTA says remains | Pin arrives when the countdown says it will |
 | Speed ceiling | 60 km/h | An "Arr" ETA for a bus 1 km out must not fling the pin across the map |
-| Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA says the bus is due (its own time, not the tile's buffered "Arr"), the pin pulls in |
+| Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA says the bus is due (the moment a tracked bus reads "Arr"), the pin pulls in |
 | Revise on each fix | ~1 s slide to where the fix puts the bus now | The fix is the truth; gliding only fills the 20 s between fixes |
 | Hold, don't reverse | pin ≤ 100 m ahead of where the new fix says it should be heading | Waits for it rather than sliding back |
 | Leash | glide at most 100 m past where the latest fix puts the bus | buses stop and go; gliding blind for ~40 s past a dwelling bus meant the next fix pulled the pin back (39% of fixes, 50% near the stop); rarely, when LTA's ETA lengthens, a short slide back remains |
@@ -438,7 +458,7 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 7. Save two stops, then open `/`: it should go to **All favourites** with both ringed. Remove one with **Saved** and the chips should update at once.
 8. Run `node scripts/test_glide.js` — the pacing rules in `static/glide.js` as plain asserts.
 9. Watch a pin for a minute: it should creep towards its stop between polls, stop ~80 m short, and not hop backwards between fixes.
-10. Run `node scripts/test_accuracy.js` — the judging rules in `static/accuracy.js`.
+10. Run `node scripts/test_countdown.js` — how a time is written and coloured, a wrong phone clock, the "Now 40 s later" note, and when data counts as stale. Then run `node scripts/test_accuracy.js` — the judging rules in `static/accuracy.js`.
 11. Leave `/map?stop=<a busy stop>` open for ten minutes. The "LTA vs actual" panel should appear once a tracked bus reaches the stop, and reloading should clear it.
 12. Run `python scripts/test_route_path.py` — the polyline decoder and route fitting in `api/index.py`, against made-up roads including a loop.
 13. On `/map?stop=<code>`, a tracked bus's distance should read `… by road`, and its pin should follow the road rather than cutting across.
@@ -451,4 +471,6 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it.
 21. Run `python scripts/test_upstream.py` — the real request code against canned replies: the 10 s per-stop cache, failures and cancellations, and the 20-connection cap.
 22. Open `/map?stop=14381` (123 and 131 call there in both directions) for a minute: each direction should have its own row, and no pins should pile up as the list refreshes.
-23. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.
+23. Watch a tracked bus on `/map?stop=<code>` pass 1 minute: its row, pin and card should turn red together, then read "Arr" together, and nothing should shift sideways. Its minutes should match "Displayed" on `/debug?stop=<code>`.
+24. Go offline for over a minute: the rows should keep counting, then drop to whole minutes under "No update for 1 min". Reconnect, and the seconds should come back at the next refresh. Switch to another app for a minute and return: the first time you see should already be right.
+25. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.
