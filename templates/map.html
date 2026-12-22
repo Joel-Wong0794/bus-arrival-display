@@ -28,6 +28,7 @@
        changes a file changes its URL and phones skip their 1 h cached copy. #}
     <script src="{{ static_url('glide.js') }}"></script>
     <script src="{{ static_url('accuracy.js') }}"></script>
+    <script src="{{ static_url('countdown.js') }}"></script>
     <script src="{{ static_url('favourites.js') }}"></script>
     <link rel="stylesheet" href="{{ static_url('map.css') }}" />
     <script>var MODE = {{ mode | tojson }};</script>
@@ -132,7 +133,13 @@
       <section class="bus-card" id="bus-card" hidden aria-live="polite" aria-label="Selected bus">
         <span class="plate" id="card-plate"></span>
         <div class="bus-card-text">
-          <p class="bus-card-title" id="card-title"></p>
+          <p class="bus-card-title">
+            <span class="card-dest" id="card-dest"></span>
+            {# Seconds for eyes, minutes for screen readers: this card is a live
+               region, and would read out every tick. #}
+            <span class="card-eta" id="card-eta" aria-hidden="true"></span>
+            <span class="visually-hidden" id="card-eta-say"></span>
+          </p>
           <p class="bus-card-sub" id="card-sub"></p>
           <p class="bus-card-route" id="card-route" hidden></p>
         </div>
@@ -337,6 +344,101 @@
         // No signs is the whole failure mode: the search box still works.
         .catch(function () {});
 
+      // ---- Countdowns ------------------------------------------------------
+      // Each time in the list carries LTA's arrival time (data-arrival). The
+      // tick below works out what is left of it and redraws only what changed;
+      // see static/countdown.js for the rules.
+      var SOON_MINUTES = {{ soon_minutes | int }};
+      var NOTE_MS = 5000; // how long "Now 40 s later" stays up
+      var clockOffset = 0; // add to Date.now() to get the server's time
+      var lastGood = Date.now(); // when the last good reply came, phone time
+
+      // A reply just landed in the list. beganMs: when it began to arrive.
+      function readClock(beganMs) {
+        var head = document.querySelector("#bus-list [data-server-now]");
+        if (!head) return;
+        clockOffset = Countdown.clockOffset(parseInt(head.getAttribute("data-server-now"), 10), beganMs);
+        lastGood = beganMs;
+      }
+
+      function setText(el, text) {
+        if (el.textContent !== text) el.textContent = text;
+      }
+
+      // Redraws one time and its colour. True when the colour changed.
+      function drawTime(el, now, stale) {
+        // Seconds only for a next bus that LTA is tracking, on fresh data. The
+        // rest come from the timetable, or are too far off for seconds to mean much.
+        var isNext = el.classList.contains("bus-row");
+        var t = Countdown.show(
+          parseInt(el.getAttribute("data-arrival"), 10) - (now + clockOffset),
+          isNext && !stale && el.hasAttribute("data-lat"),
+          SOON_MINUTES
+        );
+        el._time = t; // for the card
+        var text = partsText(t.parts);
+        if (el._shown !== text) {
+          el._shown = text;
+          var box = el.querySelector(".eta-show");
+          if (isNext) {
+            box.textContent = "";
+            t.parts.forEach(function (part) {
+              ["eta-num", "eta-unit"].forEach(function (name, i) {
+                if (!part[i]) return;
+                var span = document.createElement("span");
+                span.className = name;
+                span.textContent = part[i];
+                box.appendChild(span);
+              });
+            });
+          } else {
+            box.textContent = t.parts[0][0]; // the smaller times carry no unit
+          }
+          setText(el.querySelector(".eta-say"), t.spoken);
+        }
+        var was = el.getAttribute("data-tier");
+        if (was === t.tier) return false;
+        el.classList.replace(was, t.tier);
+        el.setAttribute("data-tier", t.tier);
+        return true;
+      }
+
+      // "4m 30s", "4 min" or "Arr", for the card.
+      function partsText(parts) {
+        return parts.map(function (p) {
+          return p[0] + (p[1] === "min" ? " " : "") + p[1];
+        }).join(" ");
+      }
+
+      // Every time in the list, plus the row notes and the "Live" line.
+      // onTier(el) is called for each bus that changed colour.
+      function drawTimes(now, onTier) {
+        var stale = Countdown.staleMinutes(lastGood, now);
+        document.querySelectorAll("#bus-list [data-arrival]").forEach(function (el) {
+          if (drawTime(el, now, stale > 0) && onTier) onTier(el);
+          if (el._noteUntil && now >= el._noteUntil) {
+            el._noteUntil = 0;
+            el.querySelector(".bus-sub").textContent = el._sub;
+          }
+        });
+        var updated = document.querySelector("#bus-list .map-updated");
+        if (stale && updated) {
+          updated.classList.add("stale");
+          setText(updated.querySelector(".updated-text"), "No update for " + stale + " min");
+        }
+      }
+
+      // LTA moved this bus: say so on the row's grey line for a few seconds,
+      // so a number that jumps does not look like a fault.
+      function noteChange(row, oldArrival, now) {
+        var note = Countdown.changeNote(oldArrival, parseInt(row.getAttribute("data-arrival"), 10));
+        var sub = row.querySelector(".bus-sub"); // the smaller times have none
+        if (!note || !sub) return;
+        row._sub = sub.textContent;
+        row._noteUntil = now + NOTE_MS;
+        sub.textContent = note;
+      }
+
       // Row key ("stop|service|rank") -> the marker drawn for that row. Rebuilt
       // on every poll, because ranks shift: when a service's first bus passes
       // the stop, its second bus becomes rank 0. Keying markers by rank alone
@@ -536,6 +638,9 @@
         var points = PLACE_POINTS.slice(); // what the first view frames
         var soonest = null;
         var now = Date.now();
+        // Before the pins are read off the rows: a slow reply can land after a
+        // bus has crossed into its next colour.
+        drawTimes(now);
 
         // Last poll's markers, grouped by "stop|service", waiting to be
         // claimed by this poll's rows. Whatever is left over gets removed.
@@ -579,8 +684,17 @@
             marker._watch = promised ? Accuracy.watch(promised, now) : null;
           }
           marker._group = groupKey;
+          var before = marker._glide ? marker._glide.d0 : Infinity;
           anchor(marker, at, row, now);
           markers[key] = marker;
+          // The pin follows one vehicle even as "second bus" becomes "next
+          // bus", so it knows what LTA last said about this one. A fix that is
+          // well further from the stop is another vehicle on an old pin (the
+          // rule anchor() uses), whose time did not move.
+          if (marker._arrival && !(marker._glide && marker._glide.d0 - before > Glide.JITTER_M)) {
+            noteChange(row, marker._arrival, now);
+          }
+          marker._arrival = due;
 
           // LTA vs actual: did this fix put the bus at its stop? Needs the
           // stop's position, which anchor() has just set on _glide.
@@ -808,16 +922,38 @@
         var card = document.getElementById("bus-card");
         var plate = document.getElementById("card-plate");
         plate.textContent = row.getAttribute("data-no");
-        plate.className = "plate " + row.getAttribute("data-tier");
-        document.getElementById("card-title").textContent =
-          (row.getAttribute("data-destination") || "Service " + row.getAttribute("data-no")) +
-          " · " + row.getAttribute("data-eta");
+        setText(document.getElementById("card-dest"),
+          row.getAttribute("data-destination") || "Service " + row.getAttribute("data-no"));
+        showCardTime(row);
         var parts = ["at " + row.getAttribute("data-stop")];
         ["data-distance", "data-type", "data-load"].forEach(function (name) {
           if (row.getAttribute(name)) parts.push(row.getAttribute(name));
         });
         document.getElementById("card-sub").textContent = parts.join(" · ");
         card.hidden = false;
+      }
+
+      // The card's moving parts: the time, and the colour that goes with it.
+      function showCardTime(row) {
+        document.getElementById("card-plate").className = "plate " + row.getAttribute("data-tier");
+        setText(document.getElementById("card-eta"), partsText(row._time.parts));
+        setText(document.getElementById("card-eta-say"), row._time.spoken);
+      }
+
+      // A bus crossed 6 min or 1 min between refreshes: its pin and its bright
+      // stretch of route change colour with its row.
+      function recolour(row) {
+        var marker = markers[row.getAttribute("data-key")];
+        if (!marker) return;
+        var tier = row.getAttribute("data-tier");
+        marker.setIcon(busIcon(row.getAttribute("data-no"), tier, marker === selected));
+        if (routeView && routeView.marker === marker) {
+          var line = routeView.ahead.getElement();
+          if (line) {
+            line.classList.remove("arriving", "soon", "later");
+            line.classList.add(tier);
+          }
+        }
       }
 
       function setRouteNote(text) {
@@ -933,7 +1069,23 @@
         focusBus(row);
       });
 
-      document.body.addEventListener("htmx:afterSwap", syncMarkers);
+      // When a refresh's reply began to arrive: its headers are in (state 2)
+      // before its body has been read. Kept on the request until the swap.
+      document.body.addEventListener("htmx:beforeSend", function (event) {
+        var xhr = event.detail.xhr;
+        xhr.addEventListener("readystatechange", function () {
+          if (xhr.readyState === 2) xhr._began = Date.now();
+        });
+      });
+      document.body.addEventListener("htmx:afterSwap", function (event) {
+        // The stop search swaps too, and brings no new times.
+        if (event.detail.target.id === "bus-list") readClock(event.detail.xhr._began || Date.now());
+        syncMarkers();
+      });
+      // The page itself: its reply began responseStart into the load, which may
+      // be seconds ago once the map's scripts have come down.
+      var load = performance.getEntriesByType("navigation")[0];
+      readClock(Date.now() - (load ? performance.now() - load.responseStart : 0));
       syncMarkers();
 
       // The glide. Four times a second, each pin eases towards where its
@@ -949,6 +1101,11 @@
         var dt = Math.min(now - lastTick, 1000);
         lastTick = now;
         if (document.hidden) return; // nobody watching; a wake-up poll re-anchors
+        drawTimes(now, recolour);
+        if (selected) {
+          var selectedRow = rowOf(selected);
+          if (selectedRow) showCardTime(selectedRow);
+        }
         for (var key in markers) {
           var marker = markers[key];
           var g = marker._glide;

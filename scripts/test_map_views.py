@@ -97,7 +97,7 @@ def versioned(path: str) -> str:
     return f"/static/{path}?v=" + hashlib.sha256((STATIC / path).read_bytes()).hexdigest()[:10]
 
 
-for name in ("glide.js", "accuracy.js", "favourites.js"):
+for name in ("glide.js", "accuracy.js", "countdown.js", "favourites.js"):
     assert f'src="{versioned(name)}"' in page, name
 assert f'href="{versioned("map.css")}"' in page
 assert index.static_url("glide.js") == versioned("glide.js")
@@ -274,7 +274,71 @@ assert re.findall(r"<strong>(\w+)</strong> in (\d+) min", after) == [("7", "8"),
 # The same service at two stops is two rows, each naming its stop.
 listing = client.get("/map-list?stops=14381,14389").text
 assert listing.count('<li class="svc') == 2 and len(set(keys(listing))) == 4, keys(listing)
+
+# Every time in the list carries its target, pinned or not, on the map or not.
+for query, times in (("stop=14381", 7), ("stops=14381", 3)):
+    listing = client.get(f"/map-list?{query}").text
+    assert listing.count("data-arrival=") == times, (query, listing)
+    assert listing.count("data-tier=") == times, (query, listing)
+
+# The reply says what the server's clock read as it was drawn, not when the
+# request came in: LTA may have taken seconds to answer in between.
+async def slow_two_way(api_key, code, now):
+    await asyncio.sleep(0.3)
+    return await two_way_arrival(api_key, code, now)
+
+
+index.get_bus_arrival = slow_two_way
+for path in ("/map-list?stop=14381", "/map?stop=14381"):
+    asked = time.time() * 1000
+    stamp = int(re.search(r'data-server-now="(\d+)"', client.get(path).text)[1])
+    assert asked + 290 <= stamp <= time.time() * 1000 + 1, (path, stamp - asked)
+
+
+# Rows run in exact order: 4m 10s before 4m 50s, though both are "4 min".
+def due_in(seconds, destination):
+    return {**tracked(seconds // 60, destination), "arrival_ms": seconds * 1000}
+
+
+async def same_minute(api_key, code, now):
+    if code == "14389":
+        return [("9", [due_in(265, "to Z")])]
+    return [("5", [due_in(290, "to X")]), ("6", [due_in(250, "to Y")])]
+
+
+index.get_bus_arrival = same_minute
+listing = client.get("/map-list?stop=14381").text
+assert re.findall(r'class="bus-dest">([^<]*)<', listing) == ["to Y", "to X"]
+listing = client.get("/map-list?stops=14381,14389").text
+assert re.findall(r'class="bus-dest">([^<]*)<', listing) == ["to Y", "to Z", "to X"]
+
+
+# LTA failing. Every stop in view: a refresh is a 502, which htmx does not swap
+# in, so the rows on screen stay. A first load has no rows to keep, so it says so.
+async def half_down(api_key, code, now):
+    if code != "84009":
+        raise index.httpx2.ConnectError("down")
+    return await fake_arrival(api_key, code, now)
+
+
+index.get_bus_arrival = half_down
+for query in ("stop=11119", "stops=11119,14381"):
+    assert client.get(f"/map-list?{query}").status_code == 502, query
+    first = client.get(f"/map?{query}")
+    assert first.status_code == 200 and "Arrivals are unavailable right now" in first.text
+    assert "Nothing running" not in first.text and "No buses" not in first.text
+    assert "Live ·" not in first.text, "nothing on this page is live"
+
+# Only some favourites: the rest show as normal, and a note names the others.
+answer = client.get("/map-list?stops=84009,11119")
+assert answer.status_code == 200 and 'class="plate">10<' in answer.text
+assert f"No answer from LTA for {index.stop_name('11119')}" in answer.text, answer.text
+# A stop that answers with no buses has not failed, and neither has a start screen.
 index.get_bus_arrival = fake_arrival
+quiet = client.get("/map-list?stop=14381")
+assert quiet.status_code == 200 and "Nothing running at" in quiet.text
+assert "No answer from LTA" not in quiet.text
+assert client.get("/map-list").status_code == 200
 
 # The old dashboard is gone; the debug view takes one stop.
 assert client.get("/arrivals").status_code == 404

@@ -5,12 +5,13 @@
 {%- endmacro -%}
 
 {#- Everything the map needs to know about one bus. The map reads its pins off
-    whichever elements carry this, so one poll feeds both. -#}
+    whichever elements carry this, so one poll feeds both. The browser keeps
+    data-tier up to date as data-arrival (LTA's time, epoch ms) comes closer. -#}
 {%- macro bus_data(bus) %}
     data-key="{{ bus.key }}"
     data-no="{{ bus.service_no }}"
     data-stop="{{ bus.stop_name }} ({{ bus.stop_code }})"
-    data-eta="{{ "Arr" if bus.minutes == 0 else bus.minutes ~ " min" }}"
+    data-arrival="{{ bus.arrival_ms }}"
     data-tier="{{ tier_of(bus) }}"
     {% if bus.lat is not none %}
     data-lat="{{ bus.lat }}"
@@ -20,10 +21,9 @@
     {# Announced as pressable; its name stays the row's own words (number,
        destination, ETA), which an aria-label would replace. #}
     role="button"
-    {# Glide inputs: where the pin is heading and when LTA says it gets
-       there. Absent when the stop has no known position — the pin then sits
-       on its GPS fix and nothing moves between polls. #}
-    data-arrival="{{ bus.arrival_ms }}"
+    {# Glide input, with data-arrival: where the pin is heading. Absent when
+       the stop has no known position — the pin then sits on its GPS fix and
+       nothing moves between polls. #}
     {% if bus.stop_lat is not none %}
     data-stop-lat="{{ bus.stop_lat }}"
     data-stop-lon="{{ bus.stop_lon }}"
@@ -48,7 +48,11 @@
 {#- One line for the map's status pill (copied over by syncMarkers), so an
     empty map always says why it is empty. -#}
 {%- set count = near | length -%}
-{%- if mode == "favourites" -%}
+{%- set your_stops = "your other stops" if failed_stops else "your stops" -%}
+{%- if unavailable -%}
+  {%- set status = "Arrivals are unavailable right now" -%}
+  {%- set tone = "quiet" -%}
+{%- elif mode == "favourites" -%}
   {%- if count -%}
     {%- set status = count ~ (" bus" if count == 1 else " buses") ~ " due in " ~ window_minutes ~ " min" -%}
     {%- set tone = "live" -%}
@@ -56,7 +60,7 @@
     {%- set status = "Nothing in " ~ window_minutes ~ " min · next " ~ later[0].service_no ~ " in " ~ later[0].minutes ~ " min" -%}
     {%- set tone = "quiet" -%}
   {%- else -%}
-    {%- set status = "No buses running at your stops" -%}
+    {%- set status = "No buses running at " ~ your_stops -%}
     {%- set tone = "quiet" -%}
   {%- endif -%}
 {%- else -%}
@@ -69,11 +73,13 @@
     {%- set tone = "quiet" -%}
   {%- endif -%}
 {%- endif -%}
-<div class="list-head" data-status="{{ status }}" data-tone="{{ tone }}">
+<div class="list-head" data-status="{{ status }}" data-tone="{{ tone }}" data-server-now="{{ server_now_ms() }}">
   <h2 class="list-title">
     {%- if mode == "favourites" %}Due in the next {{ window_minutes }} min{% else %}Next buses{% endif -%}
   </h2>
-  <p class="map-updated"><span class="pulse" aria-hidden="true"></span>Live · {{ updated_at }}</p>
+  {% if not unavailable %}
+  <p class="map-updated"><span class="pulse" aria-hidden="true"></span><span class="updated-text">Live · {{ updated_at }}</span></p>
+  {% endif %}
 </div>
 
 {% if rows %}
@@ -101,13 +107,19 @@
       </span>
       {# The number is the point of the row, so it gets the size; the unit is
          there for the first-time reader and stays small. "Arr" is a word, not a
-         colour: arriving reads the same without colour vision. #}
+         colour: arriving reads the same without colour vision.
+         Drawn in minutes here; the browser redraws it at once, with seconds
+         for a live bus (static/countdown.js). Seconds are for eyes only:
+         screen readers get the whole minutes in eta-say. #}
       <span class="eta">
-        {%- if bus.minutes == 0 -%}
-        <span class="eta-num">Arr</span>
-        {%- else -%}
-        <span class="eta-num">{{ bus.minutes }}</span><span class="eta-unit">min</span>
-        {%- endif -%}
+        <span class="eta-show" aria-hidden="true">
+          {%- if bus.minutes == 0 -%}
+          <span class="eta-num">Arr</span>
+          {%- else -%}
+          <span class="eta-num">{{ bus.minutes }}</span><span class="eta-unit">min</span>
+          {%- endif -%}
+        </span>
+        <span class="visually-hidden eta-say">{{ "Arriving" if bus.minutes == 0 else bus.minutes ~ " min" }}</span>
       </span>
     </div>
     {% if row | length > 1 %}
@@ -116,11 +128,10 @@
       {# In the favourites view the map shows only buses inside the window, so a
          later one is a time to read, not a pin to open. #}
       {% set on_map = mode != "favourites" or after.minutes <= window_minutes %}
-      <span class="bus-after {{ tier_of(after) }}{% if not on_map %} off-map{% elif after.lat is none %} untracked{% endif %}"{% if on_map %}{{ bus_data(after) }}{% endif %}>
-        {#- The words around the number are for screen readers. -#}
-        <span class="visually-hidden">Then {{ after.service_no }} in </span>
-        {{- "Arr" if after.minutes == 0 else after.minutes -}}
-        <span class="visually-hidden">{{ "" if after.minutes == 0 else " min" }}{{ ", no live position" if on_map and after.lat is none }}</span>
+      <span class="bus-after {{ tier_of(after) }}{% if not on_map %} off-map{% elif after.lat is none %} untracked{% endif %}"{% if on_map %}{{ bus_data(after) }}{% else %} data-arrival="{{ after.arrival_ms }}" data-tier="{{ tier_of(after) }}"{% endif %}>
+        <span class="eta-show" aria-hidden="true">{{ "Arr" if after.minutes == 0 else after.minutes }}</span>
+        {#- The same time in words, for screen readers. -#}
+        <span class="visually-hidden">Then {{ after.service_no }}: <span class="eta-say">{{ "Arriving" if after.minutes == 0 else after.minutes ~ " min" }}</span>{{ ", no live position" if on_map and after.lat is none }}</span>
       </span>
       {% endfor %}
     </div>
@@ -128,6 +139,11 @@
   </li>
   {% endfor %}
 </ul>
+{% elif unavailable %}
+<div class="bus-empty">
+  <p class="empty-title">Arrivals are unavailable right now</p>
+  <p class="empty-body">LTA isn't answering. This page keeps trying, so there is no need to reload.</p>
+</div>
 {% else %}
 <div class="bus-empty">
   {% if mode == "favourites" %}
@@ -136,7 +152,7 @@
     {%- if later -%}
     Next up: {% for bus in later %}<strong>{{ bus.service_no }}</strong> in {{ bus.minutes }} min{{ ", " if not loop.last }}{% endfor %}.
     {%- else -%}
-    No buses are running at your saved stops right now.
+    No buses are running at {{ your_stops }} right now.
     {%- endif -%}
   </p>
   {% else %}
@@ -144,6 +160,10 @@
   <p class="empty-body">Services may have finished for the night, or LTA isn't reporting this stop right now.</p>
   {% endif %}
 </div>
+{% endif %}
+
+{% if failed_stops and not unavailable %}
+<p class="bus-note">No answer from LTA for {{ failed_stops | join(", ") }}. Buses there are not shown.</p>
 {% endif %}
 
 {% if untracked %}

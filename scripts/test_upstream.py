@@ -167,12 +167,12 @@ async def cache_checks() -> None:
     second = (await index.get_bus_arrival(key, OK_CODE, later(5)))[0][1][0]
     assert abs(first["exact_minutes"] - second["exact_minutes"] - 5 / 60) < 1e-9
     assert calls_to("/BusArrival") == 1, "both reads from one call"
-    # The bus is 5 min out at NOW; with the 30 s buffer, "4 min" becomes
-    # "3 min" 30 s later. Two reads 6 s apart, either side of that, one call.
+    # The bus is 5 min out at NOW and nothing is taken off LTA's time, so "5 min"
+    # holds until then. Two reads 6 s apart, either side of that, one call.
     fresh()
-    before = (await index.get_bus_arrival(key, OK_CODE, later(25)))[0][1][0]
-    after = (await index.get_bus_arrival(key, OK_CODE, later(31)))[0][1][0]
-    assert (before["minutes"], after["minutes"]) == (4, 3), (before, after)
+    before = (await index.get_bus_arrival(key, OK_CODE, later(-3)))[0][1][0]
+    after = (await index.get_bus_arrival(key, OK_CODE, later(3)))[0][1][0]
+    assert (before["minutes"], after["minutes"]) == (5, 4), (before, after)
     assert calls_to("/BusArrival") == 1, "the minute steps down on a cached answer"
 
     # Simultaneous requests share one call; different stops each get their own.
@@ -282,9 +282,11 @@ async def cache_checks() -> None:
 
 asyncio.run(cache_checks())
 
-# Through the routes: an answer that isn't JSON leaves the page standing.
+# Through the routes: an answer that isn't JSON leaves the page standing. A
+# refresh answers 502, so htmx keeps the rows it has.
 client = TestClient(index.app)  # no `with`: lifespan stays off, the fake client stays
-assert client.get(f"/map-list?stop={NOT_JSON_CODE}").status_code == 200
+assert client.get(f"/map?stop={NOT_JSON_CODE}").status_code == 200
+assert client.get(f"/map-list?stop={NOT_JSON_CODE}").status_code == 502
 debug = client.get(f"/debug?stop={NOT_JSON_CODE}")
 assert debug.status_code == 200 and "Unavailable" in debug.text
 

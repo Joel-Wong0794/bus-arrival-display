@@ -600,12 +600,20 @@ body[data-mode="start"] .map-frame {
 
 .bus-card-text { min-width: 0; }
 
+/* The destination gives way when space is short, never the time. */
 .bus-card-title {
+  display: flex;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.card-dest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-eta { flex: none; font-variant-numeric: tabular-nums; }
+.card-eta::before { content: "\00a0· "; }
 
 /* One line, like the list row it copies: wrapping to two or three lines
    made the card cover ~40% of the map on a phone. */
@@ -801,6 +809,10 @@ body[data-mode="start"] .map-frame {
   font-variant-numeric: tabular-nums;
 }
 
+/* Refreshes have stopped: no breathing dot on old numbers. */
+.map-updated.stale { color: var(--text); }
+.map-updated.stale .pulse { background: var(--faint); animation: none; }
+
 /* A slow breath, so "live" is shown rather than claimed. */
 .pulse {
   width: 7px;
@@ -870,11 +882,8 @@ body[data-mode="start"] .map-frame {
   white-space: nowrap;
 }
 
-/* Room under the countdown for the times after it. The width holds two of
-   them, so the row's small text never runs underneath. */
+/* Room under the countdown for the times after it. */
 .has-after .eta {
-  min-width: 90px;
-  justify-content: flex-end;
   padding: 0 4px 26px 0;
   line-height: 1; /* so a "4 min" row is no taller than an "Arr" one */
   height: 58px;
@@ -944,12 +953,22 @@ body[data-mode="start"] .map-frame {
 /* The countdown: the reason the row exists. */
 .eta {
   display: flex;
-  align-items: baseline;
-  gap: 3px;
+  justify-content: flex-end;
+  /* Holds "12m 05s", so the row does not shift as the figures shorten. Also
+     holds two of the later times, so the small text never runs under them. */
+  min-width: 96px;
   font-family: var(--display);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums; /* equal widths, so a tick moves nothing */
   white-space: nowrap;
 }
+
+.eta-show {
+  display: flex;
+  align-items: baseline;
+}
+
+.eta-unit { margin-left: 2px; }
+.eta-unit + .eta-num { margin-left: 5px; }
 
 .eta-num {
   font-size: 2rem;
