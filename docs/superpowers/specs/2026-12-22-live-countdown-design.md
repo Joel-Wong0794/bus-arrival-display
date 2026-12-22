@@ -45,7 +45,7 @@ fall behind.
 
 | Time | Shown as |
 | --- | --- |
-| Next bus, live position | `12m 05s`, `4m 30s`, then `45s` in the last minute |
+| Next bus, live position | `12m 05s`, `4m 30s`, down to `1m 00s` |
 | Next bus, no live position | Whole minutes, as today, dashed plate |
 | The two later times | Whole minutes |
 | Map card | Seconds for a next bus, whole minutes for a later one |
@@ -62,8 +62,13 @@ when it enters the favourites view.
 
 **Colours follow the number.** Red under 1 minute, amber from 1 minute to
 5m 59s, grey from 6 minutes. The browser updates the row, its map pin and the
-card together, so they cannot disagree between refreshes. "Arr" shows once
-LTA's time is reached. A bus without seconds shows "Arr" under 1 minute.
+card together, so they cannot disagree between refreshes. "Arr" shows under
+1 minute for every bus, so it starts together with red.
+
+Changed 23 Dec 2026, after the first build: a bus with a live position used to
+tick `59s` to `0s` in red and show "Arr" only at LTA's time. The owner asked for
+"Arr" from 1 minute. Trade-off: it nudges people to be at the stop and hides the
+least reliable seconds, but they cannot see if the bus is 50 or 5 seconds away.
 
 **Rows sort by exact arrival time.** Today they sort by whole minutes, which
 could put `4m 50s` above `4m 10s`. Order changes only at a refresh, so rows do

@@ -28,19 +28,17 @@ var Countdown = (function () {
     var left = Math.max(0, Math.floor(leftMs / 1000));
     var minutes = Math.floor(left / 60);
     var parts;
-    if (leftMs <= 0 || (!withSeconds && minutes === 0)) {
+    if (minutes === 0) {
       parts = [["Arr", ""]];
     } else if (!withSeconds) {
       parts = [[String(minutes), "min"]];
-    } else if (minutes === 0) {
-      parts = [[String(left), "s"]];
     } else {
       // Two digits after a minute figure, so the width holds from tick to tick.
       parts = [[String(minutes), "m"], [String(left % 60).padStart(2, "0"), "s"]];
     }
     return {
       parts: parts,
-      spoken: parts[0][0] === "Arr" ? "Arriving" : minutes === 0 ? "Less than 1 min" : minutes + " min",
+      spoken: minutes === 0 ? "Arriving" : minutes + " min",
       tier: minutes === 0 ? "arriving" : minutes <= soonMinutes ? "soon" : "later",
     };
   }
