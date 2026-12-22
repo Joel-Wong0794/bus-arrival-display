@@ -13,12 +13,10 @@ const tier = (left, seconds) => Countdown.show(left, seconds, SOON).tier;
 assert.equal(text(s(725), true), "12m 05s");
 assert.equal(text(s(270), true), "4m 30s");
 assert.equal(text(s(60), true), "1m 00s");
-assert.equal(text(s(59), true), "59s");
-assert.equal(text(s(5), true), "5s");
 // Rounded down, never up: 4m 30.9s is not yet 4m 31s.
 assert.equal(text(270_900, true), "4m 30s");
-// "Arr" once LTA's time is reached, and not a moment before.
-assert.equal(text(1, true), "0s");
+// "Arr" for all of the last minute, and not a moment before.
+assert.equal(text(59_999, true), "Arr");
 assert.equal(text(0, true), "Arr");
 assert.equal(text(s(-90), true), "Arr");
 
@@ -41,8 +39,8 @@ for (const seconds of [true, false]) {
 // Screen readers never get seconds.
 const spoken = (left, seconds) => Countdown.show(left, seconds, SOON).spoken;
 assert.equal(spoken(s(270), true), "4 min");
-assert.equal(spoken(s(45), true), "Less than 1 min");
-assert.equal(spoken(0, true), "Arriving");
+assert.equal(spoken(s(60), true), "1 min");
+assert.equal(spoken(59_999, true), "Arriving");
 assert.equal(spoken(s(45), false), "Arriving");
 
 // A phone clock 3 min fast or slow counts down the same: the offset is taken
