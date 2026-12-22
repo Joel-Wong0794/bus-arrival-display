@@ -145,7 +145,16 @@ Two colours carry the meaning, on the pins and in the list alike — the amber a
 | Amber  | Within `MAP_WINDOW_MINUTES` (5 min by default), the same "leave now" line the favourites view uses |
 | Grey   | Later than that: a dark plate and a grey countdown, no signal colour |
 
-Colour is never the only signal: an arriving bus also reads **Arr** instead of a number. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is a route plate (the service number, filled with its colour), the destination, then a small line with the stop it is due at (favourites view), its distance, crowding and vehicle type, and the countdown on the right. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
+Colour is never the only signal: an arriving bus also reads **Arr** instead of a number. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is [one service](#one-row-per-service): a route plate (the service number, filled with the colour of its next bus), the destination, a small line about that next bus (the stop it is due at in the favourites view, its distance, crowding and vehicle type), its countdown on the right, and the two buses after it as smaller numbers below, each in its own colour. A smaller number with a dashed underline has no GPS fix. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
+
+### One row per service
+
+The question at a stop is "when is my 143?", so the list has one row per service, ordered by its next bus. Listing every bus instead gave stop 14141 41 rows for 14 services.
+
+- **A row is one service, at one stop, going one way.** LTA lists a service that calls at a stop in both directions twice: 123 at 14381 runs to both Bt Merah Int and Beach Stn Ter. Those are two rows, because one of them is the wrong bus.
+- **Grouping is only for display** (`group_services` in `api/index.py`). Every bus keeps its own `data-*` record, on the row or on its smaller number, and the map reads its pins from those. So a pin follows a vehicle while a row follows a service.
+- **A bus's key includes its destination** (`stop|service|destination|rank`). Without it, the two directions shared keys, and each refresh left stray pins behind.
+- **Loops that pass a stop twice share a row.** LTA lists both passes together (98 at 21069) and both read `Loop`, so nothing on the page tells them apart.
 
 The page uses Barlow and Barlow Condensed from Google Fonts — typefaces drawn from road signage — and falls back to system fonts if they cannot load.
 
@@ -193,7 +202,9 @@ DataMall reports whether each bus is single deck, double deck, or bendy. It is a
 
 ## Map Page
 
-The page answers *when* and *where* together. Buses are pinned on a [OneMap](https://www.onemap.gov.sg/) layer via Leaflet, each pin a small plate with its service number, coloured as above. In the favourites view only buses arriving within `MAP_WINDOW_MINUTES` are shown; one picked stop shows everything running there. Below the map, the same buses are listed. Tapping a row pans to that bus and opens its pin.
+The page answers *when* and *where* together. Buses are pinned on a [OneMap](https://www.onemap.gov.sg/) layer via Leaflet, each pin a small plate with its service number, coloured as above. In the favourites view only buses arriving within `MAP_WINDOW_MINUTES` are shown; one picked stop shows everything running there. Below the map, the same buses are listed, one row per service. Tapping a row, or one of its smaller numbers, selects that bus on the map.
+
+The map is short (26% of the screen height) so the arrivals show without scrolling, and grows to 55% while a bus is selected.
 
 Filtering by **time** rather than by rank is deliberate: a service's second bus appears exactly when it is also imminent, so no "show all / show next" toggle is needed.
 
@@ -203,11 +214,11 @@ Three things worth knowing about the data:
 - **Distance is measured from the stop each bus is heading to.** A bus that fits its route quotes the drive (`1.3 km by road`); on live data that ran up to ~25% longer than the straight line. In the favourites view every row is measured from its own stop, so the numbers mean the same thing in every row.
 - **Positions are up to ~20s stale.** That is DataMall's publish interval. Between fixes the pins glide towards the stop, paced by LTA's arrival time — see [Gliding pins](#gliding-pins) for what that does and does not claim.
 
-Markers are keyed per vehicle, so a refresh moves a pin rather than rebuilding it — otherwise an open popup would slam shut every poll. The view is framed once on load and never re-fitted, so a refresh cannot yank the map while you are panning it.
+Markers are keyed per vehicle, so a refresh moves a pin rather than rebuilding it — otherwise an open popup would slam shut every poll. The view is framed once on load, on your stop and the red and amber buses (or the soonest tracked bus when there are none), and never re-fitted, so a refresh cannot yank the map while you are panning it.
 
 ### A bus's route
 
-Tap a bus — its pin on the map or its row in the list — to see where it is on its route:
+Tap a bus — its pin on the map, its row, or one of the smaller numbers in a row — to see where it is on its route:
 
 - **The road still to drive to your stop** is drawn thick, in the bus's own colour (amber, or red when arriving). The road it has already covered is a faint dotted line, and the route beyond your stop is faint and solid, so the whole line is there for context.
 - **Every stop on the route** is a dot; the ones between the bus and your stop are brighter, and the card says how many: "4 stops before yours", or "Next stop is yours". The count, the bright dots and the bright line follow the gliding pin, not LTA's last fix, so a stop counts as passed when the pin passes it rather than up to 20 s later.
@@ -215,7 +226,7 @@ Tap a bus — its pin on the map or its row in the list — to see where it is o
 - **The map frames the bus and the road to your stop** on a tap — not the whole route, which can cross the island — and then stays put: each 20-second refresh moves the split point along the line without moving the map.
 - **The grey stop signs step aside** while a route is showing; the route's own stops are the ones that matter. Tap empty map, the card's ✕, or press Escape to put everything back.
 
-The server already works out which line a bus is on, and where along it, to make pins glide on the road (`fit_route` in `api/index.py`). Each list row now carries that as `data-route-service`, `data-route-pattern`, `data-route-along` and `data-route-stop`. Tapping fetches the whole line once from `GET /route.json?service=<no>&pattern=<n>` — `{"line": [[lat, lon, metres], ...], "stops": [[code, name, lat, lon, metres], ...]}`, metres measured along the line — cached for a day like `/stops.json`, and splits it at those two distances in the browser. A bus that did not fit its line (GPS off the road, or a service missing from the bake) still gets the card, which says the route is not available rather than drawing a guess.
+The server already works out which line a bus is on, and where along it, to make pins glide on the road (`fit_route` in `api/index.py`). Each bus in the list carries that as `data-route-service`, `data-route-pattern`, `data-route-along` and `data-route-stop`. Tapping fetches the whole line once from `GET /route.json?service=<no>&pattern=<n>` — `{"line": [[lat, lon, metres], ...], "stops": [[code, name, lat, lon, metres], ...]}`, metres measured along the line — cached for a day like `/stops.json`, and splits it at those two distances in the browser. A bus that did not fit its line (GPS off the road, or a service missing from the bake) still gets the card, which says the route is not available rather than drawing a guess.
 
 ### Gliding pins
 
@@ -285,7 +296,7 @@ It relies on pins following vehicles rather than ranks (see above); otherwise a 
 
 ### Favourites
 
-Any stop can be saved with the **Save** button beside its name. Saved stops appear as chips under the search box — **Near me**, **All favourites**, then one chip per stop — and opening the site with favourites saved goes straight to **All favourites**: `/map?stops=<code>,<code>`, every saved stop ringed on the map, and the buses due at any of them in the next `MAP_WINDOW_MINUTES` in one soonest-first list.
+Any stop can be saved with the **Save** button beside its name. Saved stops appear as chips under the search box — **Near me**, **All favourites**, then one chip per stop — and opening the site with favourites saved goes straight to **All favourites**: `/map?stops=<code>,<code>`, every saved stop ringed on the map, and the buses due at any of them in the next `MAP_WINDOW_MINUTES` in one soonest-first list. A row still shows its service's two later times, but one outside the window is only a time to read: it gets no pin until it is due soon.
 
 - **Kept in the browser, not on the server.** The list lives in `localStorage` under `favouriteStops`. There is no account; the page sends the saved codes in the URL and the server forgets them once it has answered. The list does not follow you to another device, and clearing site data or a private window starts it empty.
 - **Up to six.** Each saved stop costs one DataMall call per poll, so the list is capped at `MAX_FAVOURITES` (6). The calls run in parallel, so six stops take about as long as one.
@@ -419,11 +430,11 @@ Note: `.env` is gitignored — set env vars in the Vercel dashboard, not the fil
 Self-checks, no test framework: each `scripts/test_*` file is plain asserts and prints "all checks passed". To verify the app works:
 
 1. Hit `/debug?stop=<code>` and check that the float minutes in "Exact minutes" match the `EstimatedArrival` timestamp minus the server's current time.
-2. Run `python scripts/test_map_views.py` — the start, stop and favourites views, `?stops=` parsing, and the empty-window message, against a canned DataMall answer.
+2. Run `python scripts/test_map_views.py` — the start, stop and favourites views, grouping buses into rows, `?stops=` parsing, and the empty-window message, against a canned DataMall answer.
 3. Run `node scripts/test_favourites.js` — reading saved stops, the save/remove toggle, and the six-stop cap.
 4. Cross-check a pin against `/debug?stop=<code>` — any bus showing `Monitored=0` must appear in the list without a pin, and be counted in the "no GPS fix" note.
 5. Leave the page open for a minute. Pins should move without the map flickering or re-centring, and an open popup should survive a refresh.
-6. Tap a row and confirm the map pans to that bus and opens its pin. Rows with no live position should do nothing.
+6. Tap a row, then a smaller number in another row: each time the map should grow and show that bus and its route, and closing the card should shrink it. Buses with no live position should do nothing.
 7. Save two stops, then open `/`: it should go to **All favourites** with both ringed. Remove one with **Saved** and the chips should update at once.
 8. Run `node scripts/test_glide.js` — the pacing rules in `static/glide.js` as plain asserts.
 9. Watch a pin for a minute: it should creep towards its stop between polls, stop ~80 m short, and not hop backwards between fixes.
@@ -439,4 +450,5 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 19. On `/map`, tap a stop sign: the popup should name it, and **Show buses here** should open that stop. Zoom out past 15 and the signs should go.
 20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it.
 21. Run `python scripts/test_upstream.py` — the real request code against canned replies: the 10 s per-stop cache, failures and cancellations, and the 20-connection cap.
-22. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.
+22. Open `/map?stop=14381` (123 and 131 call there in both directions) for a minute: each direction should have its own row, and no pins should pile up as the list refreshes.
+23. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.
