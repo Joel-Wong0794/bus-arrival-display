@@ -1,47 +1,17 @@
-{#- One line for the map's status pill (copied over by syncMarkers), so an
-    empty map always says why it is empty. -#}
-{%- set count = near | length -%}
-{%- if mode == "favourites" -%}
-  {%- if count -%}
-    {%- set status = count ~ (" bus" if count == 1 else " buses") ~ " due in " ~ window_minutes ~ " min" -%}
-    {%- set tone = "live" -%}
-  {%- elif later -%}
-    {%- set status = "Nothing in " ~ window_minutes ~ " min · next " ~ later[0].service_no ~ " in " ~ later[0].minutes ~ " min" -%}
-    {%- set tone = "quiet" -%}
-  {%- else -%}
-    {%- set status = "No buses running at your stops" -%}
-    {%- set tone = "quiet" -%}
-  {%- endif -%}
-{%- else -%}
-  {%- if count -%}
-    {%- set status = count ~ (" bus" if count == 1 else " buses") ~ " on the way" -%}
-    {%- set tone = "live" -%}
-  {%- else -%}
-    {%- set status = "Nothing running here right now" -%}
-    {%- set tone = "quiet" -%}
-  {%- endif -%}
-{%- endif -%}
-<div class="list-head" data-status="{{ status }}" data-tone="{{ tone }}">
-  <h2 class="list-title">
-    {%- if mode == "favourites" %}Due in the next {{ window_minutes }} min{% else %}Next buses{% endif -%}
-  </h2>
-  <p class="map-updated"><span class="pulse" aria-hidden="true"></span>Live · {{ updated_at }}</p>
-</div>
+{#- Three tiers, like a stop's LED panel: red arriving, amber soon enough to
+    walk for, grey for later. Colour only where acting on it matters. -#}
+{%- macro tier_of(bus) -%}
+  {{ "arriving" if bus.minutes == 0 else "soon" if bus.minutes <= soon_minutes else "later" }}
+{%- endmacro -%}
 
-{% if near %}
-<ul class="bus-list">
-  {% for bus in near %}
-  {# Three tiers, like a stop's LED panel: red arriving, amber soon enough to
-     walk for, grey for later. Colour only where acting on it matters. #}
-  {% set tier = "arriving" if bus.minutes == 0 else "soon" if bus.minutes <= soon_minutes else "later" %}
-  {# The map reads its markers off these rows, so one poll feeds both. #}
-  <li
-    class="bus-row {{ tier }}{% if bus.lat is none %} untracked{% endif %}"
+{#- Everything the map needs to know about one bus. The map reads its pins off
+    whichever elements carry this, so one poll feeds both. -#}
+{%- macro bus_data(bus) %}
     data-key="{{ bus.key }}"
     data-no="{{ bus.service_no }}"
     data-stop="{{ bus.stop_name }} ({{ bus.stop_code }})"
     data-eta="{{ "Arr" if bus.minutes == 0 else bus.minutes ~ " min" }}"
-    data-tier="{{ tier }}"
+    data-tier="{{ tier_of(bus) }}"
     {% if bus.lat is not none %}
     data-lat="{{ bus.lat }}"
     data-lon="{{ bus.lon }}"
@@ -73,31 +43,88 @@
     data-load="{{ bus.load or '' }}"
     data-destination="{{ bus.destination or '' }}"
     data-type="{{ bus.type_label or '' }}"
-  >
-    {# A route plate: fixed width, so every row's text starts at the same x
-       whatever the service number ("2" or "961M"). #}
-    <span class="plate">{{ bus.service_no }}</span>
-    <span class="bus-info">
-      <span class="bus-dest">{{ bus.destination or "Service " ~ bus.service_no }}</span>
-      <span class="bus-sub">
-        {%- set bits = [] -%}
-        {%- if mode == "favourites" %}{% set _ = bits.append(bus.stop_name) %}{% endif -%}
-        {%- if bus.distance %}{% set _ = bits.append(bus.distance) %}{% elif bus.lat is none %}{% set _ = bits.append("no live position") %}{% endif -%}
-        {%- if bus.load %}{% set _ = bits.append(bus.load) %}{% endif -%}
-        {%- if bus.type_label %}{% set _ = bits.append(bus.type_label) %}{% endif -%}
-        {{ bits | join(" · ") }}
+{%- endmacro -%}
+
+{#- One line for the map's status pill (copied over by syncMarkers), so an
+    empty map always says why it is empty. -#}
+{%- set count = near | length -%}
+{%- if mode == "favourites" -%}
+  {%- if count -%}
+    {%- set status = count ~ (" bus" if count == 1 else " buses") ~ " due in " ~ window_minutes ~ " min" -%}
+    {%- set tone = "live" -%}
+  {%- elif later -%}
+    {%- set status = "Nothing in " ~ window_minutes ~ " min · next " ~ later[0].service_no ~ " in " ~ later[0].minutes ~ " min" -%}
+    {%- set tone = "quiet" -%}
+  {%- else -%}
+    {%- set status = "No buses running at your stops" -%}
+    {%- set tone = "quiet" -%}
+  {%- endif -%}
+{%- else -%}
+  {%- if count -%}
+    {%- set services = near | map(attribute="service_no") | unique | list | length -%}
+    {%- set status = services ~ (" service" if services == 1 else " services") ~ " · " ~ count ~ (" bus" if count == 1 else " buses") -%}
+    {%- set tone = "live" -%}
+  {%- else -%}
+    {%- set status = "Nothing running here right now" -%}
+    {%- set tone = "quiet" -%}
+  {%- endif -%}
+{%- endif -%}
+<div class="list-head" data-status="{{ status }}" data-tone="{{ tone }}">
+  <h2 class="list-title">
+    {%- if mode == "favourites" %}Due in the next {{ window_minutes }} min{% else %}Next buses{% endif -%}
+  </h2>
+  <p class="map-updated"><span class="pulse" aria-hidden="true"></span>Live · {{ updated_at }}</p>
+</div>
+
+{% if rows %}
+<ul class="bus-list">
+  {% for row in rows %}
+  {% set bus = row[0] %}
+  {# One service, going one way. The next bus is the row itself; the ones after
+     it sit on top of its bottom-right corner. Siblings, not a button inside a
+     button, so each can be tapped and reached by keyboard on its own. #}
+  <li class="svc{% if row | length > 1 %} has-after{% endif %}">
+    <div class="bus-row {{ tier_of(bus) }}{% if bus.lat is none %} untracked{% endif %}"{{ bus_data(bus) }}>
+      {# A route plate: fixed width, so every row's text starts at the same x
+         whatever the service number ("2" or "961M"). #}
+      <span class="plate">{{ bus.service_no }}</span>
+      <span class="bus-info">
+        <span class="bus-dest">{{ bus.destination or "Service " ~ bus.service_no }}</span>
+        <span class="bus-sub">
+          {%- set bits = [] -%}
+          {%- if mode == "favourites" %}{% set _ = bits.append(bus.stop_name) %}{% endif -%}
+          {%- if bus.distance %}{% set _ = bits.append(bus.distance) %}{% elif bus.lat is none %}{% set _ = bits.append("no live position") %}{% endif -%}
+          {%- if bus.load %}{% set _ = bits.append(bus.load) %}{% endif -%}
+          {%- if bus.type_label %}{% set _ = bits.append(bus.type_label) %}{% endif -%}
+          {{ bits | join(" · ") }}
+        </span>
       </span>
-    </span>
-    {# The number is the point of the row, so it gets the size; the unit is
-       there for the first-time reader and stays small. "Arr" is a word, not a
-       colour: arriving reads the same without colour vision. #}
-    <span class="eta">
-      {%- if bus.minutes == 0 -%}
-      <span class="eta-num">Arr</span>
-      {%- else -%}
-      <span class="eta-num">{{ bus.minutes }}</span><span class="eta-unit">min</span>
-      {%- endif -%}
-    </span>
+      {# The number is the point of the row, so it gets the size; the unit is
+         there for the first-time reader and stays small. "Arr" is a word, not a
+         colour: arriving reads the same without colour vision. #}
+      <span class="eta">
+        {%- if bus.minutes == 0 -%}
+        <span class="eta-num">Arr</span>
+        {%- else -%}
+        <span class="eta-num">{{ bus.minutes }}</span><span class="eta-unit">min</span>
+        {%- endif -%}
+      </span>
+    </div>
+    {% if row | length > 1 %}
+    <div class="bus-afters">
+      {% for after in row[1:] %}
+      {# In the favourites view the map shows only buses inside the window, so a
+         later one is a time to read, not a pin to open. #}
+      {% set on_map = mode != "favourites" or after.minutes <= window_minutes %}
+      <span class="bus-after {{ tier_of(after) }}{% if not on_map %} off-map{% elif after.lat is none %} untracked{% endif %}"{% if on_map %}{{ bus_data(after) }}{% endif %}>
+        {#- The words around the number are for screen readers. -#}
+        <span class="visually-hidden">Then {{ after.service_no }} in </span>
+        {{- "Arr" if after.minutes == 0 else after.minutes -}}
+        <span class="visually-hidden">{{ "" if after.minutes == 0 else " min" }}{{ ", no live position" if on_map and after.lat is none }}</span>
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
   </li>
   {% endfor %}
 </ul>

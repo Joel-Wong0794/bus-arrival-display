@@ -413,14 +413,23 @@ a { color: inherit; }
 
 .map-wrap { position: relative; }
 
+/* Short, so the arrivals below it show without scrolling. Tall again while a
+   bus is selected (.open, set by growMap in map.html), and on the start screen,
+   which has no list to make room for. */
 .map-frame {
-  height: 55vh;
-  min-height: 280px;
+  height: 26vh;
+  min-height: 200px;
   border-radius: var(--r-lg);
   overflow: hidden;
   border: 1px solid var(--line);
   /* Unreachable tiles otherwise leave Leaflet's own light grey showing. */
   background: var(--panel);
+}
+
+.map-frame.open,
+body[data-mode="start"] .map-frame {
+  height: 55vh;
+  min-height: 280px;
 }
 
 /* What the map is showing, in words — over its top-left corner. */
@@ -771,7 +780,7 @@ a { color: inherit; }
   align-items: baseline;
   justify-content: space-between;
   gap: var(--gap);
-  padding: 18px 2px 10px;
+  padding: 14px 2px 8px;
 }
 
 .list-title {
@@ -813,6 +822,12 @@ a { color: inherit; }
   gap: 8px;
 }
 
+/* One service: its next bus fills the row, and the buses after it sit over the
+   row's bottom-right corner. Stacked in one grid cell rather than nested, so
+   each is its own tap target. */
+.svc { display: grid; }
+.svc > * { grid-area: 1 / 1; }
+
 .bus-row {
   display: grid;
   /* Fixed plate column, so every row's text starts at the same x. 4.25rem
@@ -833,8 +848,8 @@ a { color: inherit; }
 .bus-row[data-lat]:hover { border-color: var(--faint); }
 .bus-row[data-lat]:active { background: var(--panel-2); transform: scale(0.99); }
 
-/* The row whose bus is selected on the map. */
-.bus-row.selected {
+/* The row whose bus is selected on the map, whichever of its buses that is. */
+.svc:has(.selected) .bus-row {
   border-color: var(--text);
   background: var(--panel-2);
 }
@@ -854,6 +869,51 @@ a { color: inherit; }
   color: var(--on-signal);
   white-space: nowrap;
 }
+
+/* Room under the countdown for the times after it. The width holds two of
+   them, so the row's small text never runs underneath. */
+.has-after .eta {
+  min-width: 90px;
+  justify-content: flex-end;
+  padding: 0 4px 26px 0;
+  line-height: 1; /* so a "4 min" row is no taller than an "Arr" one */
+  height: 58px;
+}
+
+.bus-afters {
+  place-self: end;
+  display: flex;
+  gap: 2px;
+  margin: 0 8px 4px 0;
+}
+
+/* 44 x 34 px to tap, though the number itself is small. */
+.bus-after {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: var(--tap);
+  height: 34px;
+  border-radius: var(--r-sm);
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.bus-after.soon { color: var(--amber); }
+.bus-after.arriving { color: var(--red); }
+
+/* No GPS fix: dashed, like the plate of a next bus without one. */
+.bus-after.untracked {
+  text-decoration: underline dashed 1px;
+  text-underline-offset: 4px;
+}
+
+.bus-after[data-lat] { cursor: pointer; }
+.bus-after[data-lat]:hover { background: var(--panel-2); }
+.bus-after.selected { background: var(--line); color: var(--text); }
 
 .bus-row.soon .plate { background: var(--amber); }
 .bus-row.arriving .plate { background: var(--red); }
@@ -1005,8 +1065,7 @@ a { color: inherit; }
 
 /* ---- Legend ------------------------------------------------------------- */
 
-/* Right under the map it explains, not after a list that can run to 30
-   rows. */
+/* Below the list: the arrivals come first, and a key is read once. */
 .legend {
   display: flex;
   flex-wrap: wrap;

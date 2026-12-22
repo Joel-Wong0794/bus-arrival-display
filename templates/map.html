@@ -142,19 +142,6 @@
       </section>
     </div>
 
-    {# Right under the map, the thing it explains. #}
-    <div class="legend" aria-label="Map key">
-      <span><span class="key arriving"></span>Arriving</span>
-      <span><span class="key soon"></span>Within {{ soon_minutes }} min</span>
-      {# The favourites view lists only buses within the window: no grey ones. #}
-      {% if mode != "favourites" %}<span><span class="key later"></span>Later</span>{% endif %}
-      <span><span class="key place"></span>{{ "Your stops" if mode == "favourites" else "This stop" }}</span>
-      <span><span class="key pick"></span>Tap a stop</span>
-      <span><span class="key route"></span>Tap a bus for its route</span>
-      {# Shown by startLocating() once the phone has given a position. #}
-      <span id="legend-you" hidden><span class="key you"></span>You</span>
-    </div>
-
     {% if mode != "start" %}
     <!-- No "load" trigger: the first render is already server-side, so the page
          costs one API call rather than two. -->
@@ -169,6 +156,20 @@
     {% else %}
     <div id="bus-list"></div>
     {% endif %}
+
+    {# Under the list, not the map: the arrivals come first, and a key is read
+       once. #}
+    <div class="legend" aria-label="Map key">
+      <span><span class="key arriving"></span>Arriving</span>
+      <span><span class="key soon"></span>Within {{ soon_minutes }} min</span>
+      {# The favourites view lists only buses within the window: no grey ones. #}
+      {% if mode != "favourites" %}<span><span class="key later"></span>Later</span>{% endif %}
+      <span><span class="key place"></span>{{ "Your stops" if mode == "favourites" else "This stop" }}</span>
+      <span><span class="key pick"></span>Tap a stop</span>
+      <span><span class="key route"></span>Tap a bus for its route</span>
+      {# Shown by startLocating() once the phone has given a position. #}
+      <span id="legend-you" hidden><span class="key you"></span>You</span>
+    </div>
 
     {# Filled by renderAccuracy() below, and only once a bus has actually
        reached its stop while the page was open. Outside #bus-list so the
@@ -531,8 +532,9 @@
       }
 
       function syncMarkers() {
-        var rows = document.querySelectorAll("#bus-list .bus-row[data-lat]");
-        var points = PLACE_POINTS.slice();
+        var rows = document.querySelectorAll("#bus-list [data-lat]");
+        var points = PLACE_POINTS.slice(); // what the first view frames
+        var soonest = null;
         var now = Date.now();
 
         // Last poll's markers, grouped by "stop|service", waiting to be
@@ -552,9 +554,13 @@
             parseFloat(row.getAttribute("data-lat")),
             parseFloat(row.getAttribute("data-lon"))
           );
-          points.push(at);
 
           var tier = row.getAttribute("data-tier");
+          // Only the buses worth acting on: framing all 40 of a busy stop's
+          // buses would squeeze the whole island into a short map.
+          if (tier !== "later") points.push(at);
+          var due = parseInt(row.getAttribute("data-arrival"), 10);
+          if (!soonest || due < soonest.due) soonest = { due: due, at: at };
           var no = row.getAttribute("data-no");
 
           var marker = takeNearest(spare[groupKey], at);
@@ -608,8 +614,11 @@
 
         // Frame everything once. Re-fitting on each poll would yank the map back
         // every 10 seconds and fight any panning.
+        if (points.length === PLACE_POINTS.length && soonest) points.push(soonest.at);
         if (!fitted && points.length > PLACE_POINTS.length) {
-          map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 17 });
+          // No animation: a page opened in a background tab would sit half-way
+          // through it, with no map tiles, until someone looked.
+          map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 17, animate: false });
           fitted = true;
         }
       }
@@ -679,10 +688,12 @@
       var selected = null; // the marker whose route is drawn
       var routeView = null; // that route's moving parts, for placeRoute()
 
+      // The list element a marker was read from: a row's next bus, or one of
+      // the smaller times after it. Either carries the same data-* set.
       function rowOf(marker) {
         for (var key in markers) {
           if (markers[key] === marker) {
-            return document.querySelector('#bus-list .bus-row[data-key="' + key + '"]');
+            return document.querySelector('#bus-list [data-key="' + key + '"]');
           }
         }
         return null;
@@ -748,7 +759,27 @@
         );
       }
 
+      // The map is short so the arrivals show without scrolling, and grows
+      // while a bus is selected to make room for its route and card. Leaflet
+      // must be told, or it keeps drawing for the old size.
+      function growMap(open) {
+        var frame = document.getElementById("map");
+        if (frame.classList.contains("open") === open) return;
+        frame.classList.toggle("open", open);
+        map.invalidateSize({ animate: false });
+      }
+
+      // Frames these points clear of the status line above and the card below.
+      function frameBus(points) {
+        map.fitBounds(L.latLngBounds(points), {
+          paddingTopLeft: [40, 60],
+          paddingBottomRight: [40, document.getElementById("bus-card").offsetHeight + 40],
+          maxZoom: 17,
+        });
+      }
+
       function clearRoute() {
+        growMap(false);
         routeView = null;
         routeLayer.clearLayers();
         if (selected) {
@@ -805,18 +836,24 @@
       function drawRoute(marker, frame) {
         var row = rowOf(marker);
         if (!row) return;
-        document.querySelectorAll("#bus-list .bus-row.selected").forEach(function (r) {
+        document.querySelectorAll("#bus-list .selected").forEach(function (r) {
           r.classList.remove("selected");
         });
         row.classList.add("selected");
         marker.setIcon(busIcon(row.getAttribute("data-no"), row.getAttribute("data-tier"), true));
         showCard(row);
+        growMap(true);
+        // The bus and your stop, for when there is no route to frame: the pin
+        // may be well outside the short map's first view.
+        var ends = [marker.getLatLng()];
+        if (marker._glide) ends.push(marker._glide.stop);
         var service = row.getAttribute("data-route-service");
         if (!service) {
           // No fitted line: the card alone, and nothing stale behind it.
           routeView = null;
           routeLayer.clearLayers();
           setRouteNote("Route not available for this bus right now");
+          if (frame) frameBus(ends);
           return;
         }
         // While a route is up, the grey stop signs step aside: the route's
@@ -861,39 +898,36 @@
           // On a tap, frame the bus and the road to your stop (not the whole
           // route, which can cross the island). Not on later polls, so the
           // map never moves while you are looking at it.
-          if (frame && ahead.length > 1) {
-            var cardHeight = document.getElementById("bus-card").offsetHeight;
-            map.fitBounds(L.latLngBounds(ahead).extend(marker.getLatLng()), {
-              paddingTopLeft: [40, 60], // clear of the status line
-              paddingBottomRight: [40, cardHeight + 40], // clear of the card
-              maxZoom: 17,
-            });
-          }
-        }).catch(function () {}); // no route: the popup still works
+          if (frame) frameBus(ahead.length > 1 ? ahead.concat([marker.getLatLng()]) : ends);
+        }).catch(function () {
+          // No route: the card still works, and the bus is still shown.
+          if (frame && selected === marker) frameBus(ends);
+        });
       }
 
       function focusBus(row) {
         var marker = markers[row.getAttribute("data-key")];
         if (!marker) return;
+        selectMarker(marker); // grows the map, draws and frames the route
+        // Tapping a bus is pointless if its map is off the screen. Measured
+        // after the map has grown, since that is what has to fit.
         var frame = document.getElementById("map");
-        // Tapping a row far down the list is pointless if the map has been
-        // scrolled off the top of the screen.
-        if (frame.getBoundingClientRect().bottom < 80) {
+        var box = frame.getBoundingClientRect();
+        if (box.top < 0 || box.bottom > window.innerHeight) {
           frame.scrollIntoView({ behavior: "smooth", block: "start" });
         }
-        selectMarker(marker); // draws and frames its route
       }
 
       // Delegated, so the handler survives every htmx swap of the rows. Rows
       // without a position carry no data-lat and stay inert.
       var list = document.getElementById("bus-list");
       list.addEventListener("click", function (event) {
-        var row = event.target.closest(".bus-row[data-lat]");
+        var row = event.target.closest("[data-lat]");
         if (row) focusBus(row);
       });
       list.addEventListener("keydown", function (event) {
         if (event.key !== "Enter" && event.key !== " ") return;
-        var row = event.target.closest(".bus-row[data-lat]");
+        var row = event.target.closest("[data-lat]");
         if (!row) return;
         event.preventDefault();
         focusBus(row);

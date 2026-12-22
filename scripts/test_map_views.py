@@ -223,6 +223,59 @@ assert 'data-status="Nothing in 5 min · next 20 in 9 min"' in listing
 assert 'data-mode="stop"' in client.get("/map?stop=84009&stops=11119").text
 assert 'data-mode="start"' in client.get("/map?stop=nope&stops=x").text
 
+# One row per service: its buses share a row, but a different destination or a
+# different stop is a different row. LTA lists some services once per direction
+# (123 at 14381), and both directions must keep their own pins.
+def tracked(minutes, destination, lat=1.27):
+    return {
+        "lat": lat, "lon": None if lat is None else 103.82, "load": "Seats",
+        "minutes": minutes, "arrival_ms": minutes * 60_000, "raw": "",
+        "exact_minutes": minutes, "monitored": int(lat is not None),
+        "destination": destination, "type": "SD", "type_label": "Single deck",
+    }
+
+
+async def two_way_arrival(api_key, code, now):
+    return [
+        ("123", [tracked(9, "to B"), tracked(20, "to B", lat=None), tracked(31, "to B")]),
+        ("123", [tracked(2, "to A"), tracked(4, "to A"), tracked(17, "to A")]),
+        ("7", [tracked(8, "to C")]),
+    ]
+
+
+def keys(html: str) -> list[str]:
+    return re.findall(r'data-key="([^"]*)"', html)
+
+
+index.get_bus_arrival = two_way_arrival
+listing = client.get("/map-list?stop=14381").text
+assert listing.count('<li class="svc') == 3, listing
+# Rows run soonest-first by their next bus.
+assert re.findall(r'class="bus-dest">([^<]*)<', listing) == ["to A", "to C", "to B"]
+# Seven buses, seven different keys, and all six with a GPS fix are pinned.
+assert len(keys(listing)) == 7 and len(set(keys(listing))) == 7, keys(listing)
+assert listing.count("data-lat=") == 6 and listing.count('role="button"') == 6
+# Each time is coloured for its own bus, not for the row's next one.
+assert listing.count('class="bus-after soon"') == 1, listing
+assert listing.count('class="bus-after later"') == 2, listing
+assert listing.count('class="bus-after later untracked"') == 1, listing
+assert 'data-status="2 services · 7 buses"' in listing
+
+# Favourites: a row's later buses are shown whatever their time, but only those
+# inside the window are on the map. "to B" and 7 wait under "After that".
+listing = client.get("/map-list?stops=14381").text
+assert listing.count('<li class="svc') == 1, listing
+assert len(keys(listing)) == 2 and listing.count("data-lat=") == 2, keys(listing)
+assert listing.count('class="bus-after later off-map"') == 1, listing
+assert 'data-status="2 buses due in 5 min"' in listing
+after = listing[listing.index("After that:"):]
+assert re.findall(r"<strong>(\w+)</strong> in (\d+) min", after) == [("7", "8"), ("123", "9")], after
+
+# The same service at two stops is two rows, each naming its stop.
+listing = client.get("/map-list?stops=14381,14389").text
+assert listing.count('<li class="svc') == 2 and len(set(keys(listing))) == 4, keys(listing)
+index.get_bus_arrival = fake_arrival
+
 # The old dashboard is gone; the debug view takes one stop.
 assert client.get("/arrivals").status_code == 404
 assert client.get("/debug?stop=84009").status_code == 200

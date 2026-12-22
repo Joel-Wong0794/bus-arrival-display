@@ -1001,15 +1001,22 @@ def collect_map_buses(
         # fix towards this point (see static/glide.js); None leaves the pin
         # parked on its fix, as before. One lookup per stop, not per bus.
         target = stop_position(stop["code"])
+        # How many buses each (service, destination) has so far, for the keys.
+        seen: dict[tuple, int] = {}
         for service_no, buses in stop["services"]:
-            for rank, bus in enumerate(buses):
+            for bus in buses:
+                towards = (service_no, bus["destination"])
+                rank = seen.get(towards, 0)
+                seen[towards] = rank + 1
                 row = {
                     "service_no": service_no,
                     "stop_name": stop["name"],
                     "stop_code": stop["code"],
-                    # Identifies one vehicle across refreshes, so a marker can be
-                    # moved rather than destroyed — which would shut its popup.
-                    "key": f"{stop['code']}|{service_no}|{rank}",
+                    # Unique on the page: the map keeps one marker per key.
+                    # The destination is part of it because LTA lists a service
+                    # that calls here in both directions twice (123 at 14381),
+                    # and two buses on one key would lose one of their pins.
+                    "key": f"{stop['code']}|{service_no}|{bus['destination'] or ''}|{rank}",
                     "minutes": bus["minutes"],
                     "load": bus["load"],
                     "lat": bus["lat"],
@@ -1060,6 +1067,33 @@ def collect_map_buses(
     return rows
 
 
+# LTA lists at most three buses per service: the next one and two after it.
+BUSES_PER_ROW = 3
+
+
+def group_services(buses: list[dict]) -> list[list[dict]]:
+    """Gathers soonest-first buses into the list's rows, one per service.
+
+    A row answers "when is my 143?", so it holds the buses of one service, at
+    one stop, going one way. Different destinations stay apart: at a stop served
+    in both directions, that is the difference between your bus and the wrong
+    one. Rows come out ordered by their next bus, because the input is.
+
+    Display only: each bus stays its own record, since a map pin follows one
+    vehicle, not one row.
+    """
+    rows: list[list[dict]] = []
+    filling: dict[tuple, list[dict]] = {}
+    for bus in buses:
+        group = (bus["stop_code"], bus["service_no"], bus["destination"])
+        row = filling.get(group)
+        if row is None or len(row) == BUSES_PER_ROW:
+            row = filling[group] = []
+            rows.append(row)
+        row.append(bus)
+    return rows
+
+
 def eta_label(minutes: int) -> str:
     return "Arr" if minutes == 0 else f"{minutes} min"
 
@@ -1071,6 +1105,7 @@ def base_context(now: datetime) -> dict:
         "selected": None,
         "favourites": [],
         "near": [],
+        "rows": [],
         "later": [],
         "untracked": [],
         "places": [],
@@ -1111,6 +1146,7 @@ async def stop_context(now: datetime, code: str) -> dict:
         "mode": "stop",
         "selected": {"code": code, "name": stop_name(code), "road": stop_road(code)},
         "near": buses,
+        "rows": group_services(buses),
         "untracked": [bus for bus in buses if bus["lat"] is None],
         "places": [place] if place else [],
         "focus_lat": origin[0] if origin else None,
@@ -1132,6 +1168,11 @@ async def favourites_context(now: datetime, codes: list[str]) -> dict:
         buses.extend(collect_map_buses([stop], stop_position(stop["code"])))
     buses.sort(key=lambda bus: bus["minutes"])
     near = [bus for bus in buses if bus["minutes"] <= MAP_WINDOW_MINUTES]
+    # A service gets a row once its next bus is due soon; the rest wait their
+    # turn under "After that", one mention each.
+    rows = group_services(buses)
+    due = [row for row in rows if row[0]["minutes"] <= MAP_WINDOW_MINUTES]
+    waiting = [row[0] for row in rows if row[0]["minutes"] > MAP_WINDOW_MINUTES]
     places = [p for p in (place_of(code) for code in codes) if p]
     first = places[0] if places else None
     return {
@@ -1139,7 +1180,8 @@ async def favourites_context(now: datetime, codes: list[str]) -> dict:
         "mode": "favourites",
         "favourites": [{"code": code, "name": stop_name(code)} for code in codes],
         "near": near,
-        "later": [bus for bus in buses if bus["minutes"] > MAP_WINDOW_MINUTES][:3],
+        "rows": due,
+        "later": waiting[:3],
         "untracked": [bus for bus in near if bus["lat"] is None],
         "places": places,
         # Weather is taken from the first favourite; the map frames them all.
