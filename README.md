@@ -54,7 +54,9 @@ session.
    resetting the map on every refresh.
 4. Typing in the stop search sends a delayed htmx request to `/stops`. Selecting
    a result opens `/map?stop=<code>`, making the selected stop bookmarkable and
-   keeping the choice local to that browser tab.
+   keeping the choice local to that browser tab. Every view is a full page
+   load, joined by a 200 ms fade (`@view-transition` in `static/map.css`).
+   Browsers without support, and phones set to reduce motion, get no fade.
 5. The page also downloads `/stops.json` once (every stop's code, name, and
    position, cached for a day). From zoom 15 inward the browser draws the stops
    in view as grey bus-stop signs, filtering that list itself, so panning makes
@@ -152,6 +154,8 @@ Times are rounded down, never up: "2 min" means _at least_ 2 minutes by LTA's es
 **A wrong phone clock does not matter.** Each reply carries the server's time as the list was drawn (`data-server-now`). The page compares it with the phone's clock at the moment the reply began to arrive, and adds the difference from then on.
 
 **LTA changes its mind.** Each refresh takes LTA's new time as it is. When a bus's time moves by more than 10 s, the row's grey line reads "Now 40 s later" (or "sooner") for 5 seconds. Seconds show LTA's estimate precisely; they do not make it more accurate.
+
+A time that moves by a minute or more, including the smaller ones, also gets a white outline for about two seconds. The page compares arrival times, not minutes left, so a normal countdown never triggers it. It matches buses by their pin, or by the nearest time when they have none, so nothing lights up when the first bus leaves and the rest move up. When it cannot tell, it shows nothing. The rule is `movedTimes` in `static/countdown.js`.
 
 **Screen readers get whole minutes.** The ticking digits are hidden from them, because the card is a live region and would announce every second.
 
@@ -469,7 +473,7 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 7. Save two stops, then open `/`: it should go to **All favourites** with both ringed. Remove one with **Saved** and the chips should update at once.
 8. Run `node scripts/test_glide.js` — the pacing rules in `static/glide.js` as plain asserts, and the rules for which stops are passed, coming and yours.
 9. Watch a pin for a minute: it should creep towards its stop between polls, stop ~80 m short, and not hop backwards between fixes.
-10. Run `node scripts/test_countdown.js` — how a time is written and coloured, a wrong phone clock, the "Now 40 s later" note, and when data counts as stale. Then run `node scripts/test_accuracy.js` — the judging rules in `static/accuracy.js`.
+10. Run `node scripts/test_countdown.js` — how a time is written and coloured, a wrong phone clock, the "Now 40 s later" note, which times count as moved, and when data counts as stale. Then run `node scripts/test_accuracy.js` — the judging rules in `static/accuracy.js`.
 11. Leave `/map?stop=<a busy stop>` open for ten minutes. The "LTA vs actual" panel should appear once a tracked bus reaches the stop, and reloading should clear it.
 12. Run `python scripts/test_route_path.py` — the polyline decoder and route fitting in `api/index.py`, against made-up roads including a loop.
 13. On `/map?stop=<code>`, a tracked bus's distance should read `… by road`, and its pin should follow the road rather than cutting across.
@@ -485,3 +489,4 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 23. Watch a tracked bus on `/map?stop=<code>` pass 1 minute: after `1m 01s`, with no `1m 00s`, its row, pin and card should turn red together, the row and card should read "Arr" at that same moment, and nothing should shift sideways. Its minutes should match "Displayed" on `/debug?stop=<code>`, except that `/debug` changes to "Arr" one second later, at 59 s.
 24. Go offline for over a minute: the rows should keep counting, then drop to whole minutes under "No update for 1 min". Reconnect, and the seconds should come back at the next refresh. Switch to another app for a minute and return: the first time you see should already be right.
 25. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.
+26. Watch a busy stop, then the favourites view, through several refreshes: a time that jumps by a minute or more should be outlined for about two seconds without anything shifting, and nothing should be outlined on first load or when the first bus leaves. Open another stop: the page should fade. Turn on "reduce motion" on the phone: no outline and no fade.

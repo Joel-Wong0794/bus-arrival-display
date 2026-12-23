@@ -1130,6 +1130,24 @@ body[data-mode="start"] .map-frame {
    to the buses that matter least. */
 .bus-row.later .eta-num { color: var(--muted); }
 
+/* LTA just moved this time by a minute or more. A ring, so the figures keep
+   their colour and underline; a shadow, so nothing shifts. Held, then faded:
+   longer than other motion here, or it would be over before you looked. */
+.moved .eta-show {
+  border-radius: 4px;
+  animation: time-moved 2.4s var(--ease);
+}
+
+@keyframes time-moved {
+  0%, 70% {
+    background: var(--panel-2);
+    /* Wider, not taller: a row's two lines of times are 4px apart. */
+    box-shadow:
+      -4px 0 var(--panel-2), 4px 0 var(--panel-2),
+      -4px 0 0 1.5px var(--text), 4px 0 0 1.5px var(--text);
+  }
+}
+
 /* No GPS fix, so no pin to open: a dashed outline in the tier's colour
    rather than a filled plate. Dashed reads as "no signal", and stays
    quieter than the rows you can tap. */
@@ -1271,7 +1289,23 @@ body[data-mode="start"] .map-frame {
   transform: translate(-50%, 0);
 }
 
+/* ---- Between pages ------------------------------------------------------ */
+
+/* Opening a stop is a full page load: fade from the old page to the new one.
+   Both pages must load this file. Browsers without support ignore it. */
+@view-transition { navigation: auto; }
+
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: var(--ease);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* The rule below cannot reach the ::view-transition pseudo-elements. */
+  @view-transition { navigation: none; }
+
   *,
   *::before,
   *::after {
