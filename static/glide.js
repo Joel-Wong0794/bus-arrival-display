@@ -347,14 +347,43 @@ var Glide = (function () {
     return Math.min(stopM, Math.max(0, stopM - leftM));
   }
 
-  /** Stops strictly between the pin and your stop. */
-  function stopsToGo(stopsM, alongM, stopM) {
-    return stopsM.filter(function (m) { return m > alongM && m < stopM; }).length;
+  /**
+   * A route's stops ([code, name, lat, lon, metres]) in the order the bus
+   * reaches them, and `mine`, the index of your stop (-1 if it is not there).
+   * A few lines list some stops slightly out of order, so sort by metres. Your
+   * stop is matched by metres too: a loop calls at it twice, and only one of
+   * those is the pass this bus is heading for.
+   */
+  function orderStops(stops, stopM, code) {
+    function isMine(s) { return s[0] === code && s[4] === stopM; }
+    var sorted = stops.slice().sort(function (a, b) {
+      return a[4] - b[4] || isMine(b) - isMine(a); // at the same metre, yours first
+    });
+    return { stops: sorted, mine: sorted.findIndex(isMine) };
+  }
+
+  /**
+   * "passed", "coming", "yours" or "after" for each stop. The card's count, the
+   * map's bright dots and the timeline all read this, so they cannot disagree.
+   */
+  function stopStates(stopsM, alongM, stopM, mine) {
+    return stopsM.map(function (m, i) {
+      if (i === mine) return "yours";
+      if (m >= stopM) return "after";
+      return m > alongM ? "coming" : "passed";
+    });
+  }
+
+  /** The first stop the timeline shows before unfolding: the last one passed. */
+  function firstShown(states) {
+    return Math.max(0, states.lastIndexOf("passed"));
   }
 
   return {
     pinAlong: pinAlong,
-    stopsToGo: stopsToGo,
+    orderStops: orderStops,
+    stopStates: stopStates,
+    firstShown: firstShown,
     HOLD_M: HOLD_M,
     LTA_LAG_S: LTA_LAG_S,
     MAX_FIX_AGE_S: MAX_FIX_AGE_S,

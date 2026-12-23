@@ -224,7 +224,7 @@ DataMall reports whether each bus is single deck, double deck, or bendy. It is a
 
 The page answers *when* and *where* together. Buses are pinned on a [OneMap](https://www.onemap.gov.sg/) layer via Leaflet, each pin a small plate with its service number, coloured as above. In the favourites view only buses arriving within `MAP_WINDOW_MINUTES` are shown; one picked stop shows everything running there. Below the map, the same buses are listed, one row per service. Tapping a row, or one of its smaller numbers, selects that bus on the map.
 
-The map is short (26% of the screen height) so the arrivals show without scrolling, and grows to 55% while a bus is selected.
+The map is short (26% of the screen height) so the arrivals show without scrolling, and grows to 55% while a bus is selected. Tapping a bus also moves the map to the top of the screen, with [the bus's stops](#the-stop-timeline) listed under it. Closing the bus puts the row you tapped back at the same height on the screen, even if a refresh has reordered the list.
 
 Filtering by **time** rather than by rank is deliberate: a service's second bus appears exactly when it is also imminent, so no "show all / show next" toggle is needed.
 
@@ -247,6 +247,17 @@ Tap a bus — its pin on the map, its row, or one of the smaller numbers in a ro
 - **The grey stop signs step aside** while a route is showing; the route's own stops are the ones that matter. Tap empty map, the card's ✕, or press Escape to put everything back.
 
 The server already works out which line a bus is on, and where along it, to make pins glide on the road (`fit_route` in `api/index.py`). Each bus in the list carries that as `data-route-service`, `data-route-pattern`, `data-route-along` and `data-route-stop`. Tapping fetches the whole line once from `GET /route.json?service=<no>&pattern=<n>` — `{"line": [[lat, lon, metres], ...], "stops": [[code, name, lat, lon, metres], ...]}`, metres measured along the line — cached for a day like `/stops.json`, and splits it at those two distances in the browser. A bus that did not fit its line (GPS off the road, or a service missing from the bake) still gets the card, which says the route is not available rather than drawing a guess.
+
+### The stop timeline
+
+While a bus is selected, its stops are listed by name down a line between the map and the bus list. It opens on the stretch that matters: the last stop passed, the stops still to come, and yours. The rest sit behind two buttons ("58 earlier stops", "1 stop after yours"), since a route can have over 100 stops. The bus's badge sits between two stops and steps down as the pin passes one; that stop turns grey but keeps its place, so rows do not move under a finger.
+
+- **One answer, three places.** `stopStates` in [`static/glide.js`](static/glide.js) says whether each stop is passed, coming, yours or after yours. The card's count, the map's bright dots and the timeline all read it, so they cannot disagree.
+- **Ordered by metres along the line, not by LTA's list.** 42 of 802 patterns list a few stops slightly out of order. On a loop that calls at your stop twice, metres also pick the pass this bus is heading for.
+- **No minutes per stop.** LTA gives a time only for the stop you asked about. Any other would be our guess, shown as if it were as good as the countdown.
+- **It outlives a refresh.** It sits outside the part htmx replaces, and is rebuilt only for another bus or route line, so opened parts and keyboard focus stay put.
+- **No route, no timeline.** A bus that does not fit its line, or a failed `/route.json`, leaves the card alone with a note. A failed load is tried again at the next refresh.
+- **For screen readers** it is an ordered list that says "passed", "gets here next" and "Your stop" in words. It is not a live region: the card already announces each new count.
 
 ### Gliding pins
 
@@ -456,7 +467,7 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 5. Leave the page open for a minute. Pins should move without the map flickering or re-centring, and an open popup should survive a refresh.
 6. Tap a row, then a smaller number in another row: each time the map should grow and show that bus and its route, and closing the card should shrink it. Buses with no live position should do nothing.
 7. Save two stops, then open `/`: it should go to **All favourites** with both ringed. Remove one with **Saved** and the chips should update at once.
-8. Run `node scripts/test_glide.js` — the pacing rules in `static/glide.js` as plain asserts.
+8. Run `node scripts/test_glide.js` — the pacing rules in `static/glide.js` as plain asserts, and the rules for which stops are passed, coming and yours.
 9. Watch a pin for a minute: it should creep towards its stop between polls, stop ~80 m short, and not hop backwards between fixes.
 10. Run `node scripts/test_countdown.js` — how a time is written and coloured, a wrong phone clock, the "Now 40 s later" note, and when data counts as stale. Then run `node scripts/test_accuracy.js` — the judging rules in `static/accuracy.js`.
 11. Leave `/map?stop=<a busy stop>` open for ten minutes. The "LTA vs actual" panel should appear once a tracked bus reaches the stop, and reloading should clear it.
@@ -468,7 +479,7 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 17. Open `/map?stop=<a stop in the east>` and `/map?stop=<one in the north>`: each header should name a different nearby area (`Bedok · …`, `Woodlands · …`).
 18. Run `python scripts/test_stops_json.py` — the stop list's shape, its day-long caching, and that it matches the search box's lookup.
 19. On `/map`, tap a stop sign: the popup should name it, and **Show buses here** should open that stop. Zoom out past 15 and the signs should go.
-20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it.
+20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it. Under the map, the timeline should show the same number of stops between the bus's badge and yours. Watch the bus pass one: the count, the dots and the badge should change together. Open "earlier stops" and wait for a refresh: it should stay open. Close the bus and the row you tapped should be where it was.
 21. Run `python scripts/test_upstream.py` — the real request code against canned replies: the 10 s per-stop cache, failures and cancellations, and the 20-connection cap.
 22. Open `/map?stop=14381` (123 and 131 call there in both directions) for a minute: each direction should have its own row, and no pins should pile up as the list refreshes.
 23. Watch a tracked bus on `/map?stop=<code>` pass 1 minute: after `1m 01s`, with no `1m 00s`, its row, pin and card should turn red together, the row and card should read "Arr" at that same moment, and nothing should shift sideways. Its minutes should match "Displayed" on `/debug?stop=<code>`, except that `/debug` changes to "Arr" one second later, at 59 s.
