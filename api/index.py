@@ -985,6 +985,12 @@ async def fetch_stops(now: datetime, stops: list[tuple[str, str]]) -> list[dict]
     return list(await asyncio.gather(*(one(stop) for stop in stops)))
 
 
+# The map says "Arr" once this many whole seconds are left, in place of "1m 00s".
+# Same number as ARRIVING_S in static/countdown.js, which takes over from the
+# first draw.
+ARRIVING_S = 60
+
+
 def collect_map_buses(
     stops_data: list[dict], origin: tuple[float, float] | None
 ) -> list[dict]:
@@ -1020,6 +1026,9 @@ def collect_map_buses(
                     # and two buses on one key would lose one of their pins.
                     "key": f"{stop['code']}|{service_no}|{bus['destination'] or ''}|{rank}",
                     "minutes": bus["minutes"],
+                    # Not minutes == 0: that is a second later, and /debug and
+                    # the favourites window still count by it.
+                    "arriving": bus["exact_minutes"] * 60 < ARRIVING_S + 1,
                     "load": bus["load"],
                     "lat": bus["lat"],
                     "lon": bus["lon"],

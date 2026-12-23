@@ -11,6 +11,9 @@
 var Countdown = (function () {
   // LTA moves its estimate all the time; a smaller change is not worth a word.
   var CHANGE_NOTE_S = 10;
+  // "Arr" from here down, in place of "1m 00s": the last countdown is "1m 01s".
+  // The first draw uses the same number: ARRIVING_S in api/index.py.
+  var ARRIVING_S = 60;
   // Three missed 20 s refreshes: from here the page says it is out of date.
   var STALE_MS = 60 * 1000;
 
@@ -20,15 +23,16 @@ var Countdown = (function () {
    *
    * parts   [[figure, unit], ...], e.g. [["4", "m"], ["30", "s"]]
    * spoken  the same for a screen reader, never in seconds
-   * tier    "arriving" under 1 min, "soon" up to soonMinutes, else "later"
+   * tier    "arriving" once 1m 01s has passed, "soon" up to soonMinutes, else "later"
    *
    * Rounded down throughout: "4 min" means at least 4 minutes.
    */
   function show(leftMs, withSeconds, soonMinutes) {
     var left = Math.max(0, Math.floor(leftMs / 1000));
     var minutes = Math.floor(left / 60);
+    var arriving = left <= ARRIVING_S;
     var parts;
-    if (minutes === 0) {
+    if (arriving) {
       parts = [["Arr", ""]];
     } else if (!withSeconds) {
       parts = [[String(minutes), "min"]];
@@ -38,8 +42,8 @@ var Countdown = (function () {
     }
     return {
       parts: parts,
-      spoken: minutes === 0 ? "Arriving" : minutes + " min",
-      tier: minutes === 0 ? "arriving" : minutes <= soonMinutes ? "soon" : "later",
+      spoken: arriving ? "Arriving" : minutes + " min",
+      tier: arriving ? "arriving" : minutes <= soonMinutes ? "soon" : "later",
     };
   }
 
