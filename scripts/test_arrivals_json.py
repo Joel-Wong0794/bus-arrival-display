@@ -28,7 +28,6 @@ async def fake_arrivals(api_key, stop_code, now):
 
 index.get_bus_arrival = fake_arrivals
 client = TestClient(index.app)
-margin = index.BUFFER_SECONDS * 1000
 
 response = client.get("/arrivals.json?stop=28561")
 assert response.status_code == 200, response.status_code
@@ -36,9 +35,9 @@ assert response.headers["Cache-Control"] == "no-store", response.headers
 body = response.json()
 assert body["stop"] == "28561" and body["name"] == index.stop_name("28561"), body
 assert [s["no"] for s in body["services"]] == ["49", "334"], body
-# The safety margin is already taken off, so the widget's clock times err early.
+# LTA's own times, untouched, so the widget and the web page agree.
 first = body["services"][0]
-assert first == {"no": "49", "destination": "Loop", "arrivals": [1_000_000 - margin, 2_000_000 - margin]}, first
+assert first == {"no": "49", "destination": "Loop", "arrivals": [1_000_000, 2_000_000]}, first
 
 # ?services= keeps only those, in the order asked, and skips ones not running.
 picked = client.get("/arrivals.json?stop=28561&services=334,%2049,777").json()
