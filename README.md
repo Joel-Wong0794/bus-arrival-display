@@ -103,7 +103,7 @@ session.
 
 ## Arrivals as data
 
-`GET /arrivals.json?stop=28561&services=49,334` returns one stop's next arrivals for the home screen widget. `services` is optional. Each arrival is LTA's own estimate in epoch milliseconds, the same time the page counts down to. A bad stop code is a 400 and an upstream failure a 502.
+`GET /arrivals.json?stop=28561&services=49,334` returns one stop's next arrivals for the home screen widget. `services` is optional. Each arrival is LTA's own estimate in epoch milliseconds, less `BUFFER_SECONDS` (0 by default, so it is the same time the page counts down to). A bad stop code is a 400 and an upstream failure a 502.
 
 ## Setup
 
@@ -111,6 +111,7 @@ session.
 2. **Copy `.env.example` to `.env`** and fill in:
    - `API_KEY` — your DataMall key
    - `REFRESH_SECONDS` — poll interval (default 20, keep it ≥ 10)
+   - `BUFFER_SECONDS` — seconds taken off the times in `/arrivals.json`, for the widget (default 0)
 3. **Install**: `pip install -r requirements-dev.txt` (the app's requirements plus `uvicorn` to run it locally)
 4. **Run locally**: `uvicorn index:app --app-dir api --reload`
 5. **Visit**: http://localhost:8000
@@ -123,17 +124,18 @@ session.
 | `BUS_STOP_CODES`  | —       | Optional. Comma-separated stop codes shown by `/debug` when no `?stop=` is given. Favourites no longer come from here — see [Favourites](#favourites). |
 | `BUS_STOP_NAMES`  | —       | Optional. Display names for `BUS_STOP_CODES`, comma-separated. Falls back to the code itself if missing. |
 | `REFRESH_SECONDS` | 20      | Poll interval in seconds. Doesn't affect how fast the countdown ticks (that's 1s client-side); just how often we fetch fresh data.                                      |
+| `BUFFER_SECONDS`  | 0       | Safety margin taken off the times in [`/arrivals.json`](#arrivals-as-data), which the home screen widget reads. The web page does not use it, so any value above 0 makes the two differ. |
 | `MAP_WINDOW_MINUTES` | 5    | Only buses arriving within this many minutes are listed and pinned in the favourites view. Picking a single stop shows everything running there. |
 | `WEATHER_API_KEY` | —       | Optional. `x-api-key` for data.gov.sg. The endpoint works without one; a key only raises the rate limit.                                                                 |
 | `WEATHER_REGION`  | `west`  | Which NEA forecast region to fall back to when no stop position is known: `north`, `south`, `east`, `west`, `central`. |
 | `WEATHER_TTL_SECONDS` | 900 | How long a fetched forecast is reused before re-fetching.                                                                                                              |
 | `TEMPERATURE_TTL_SECONDS` | 300 | How long the live station temperatures are reused. Shorter than the forecast's: stations report every minute. |
 
-`BUFFER_SECONDS`, `HOME_LAT`, `HOME_LON` and `NEARBY_RADIUS_M` from earlier versions are no longer read and can be removed from Vercel.
+`HOME_LAT`, `HOME_LON` and `NEARBY_RADIUS_M` from earlier versions are no longer read and can be removed from Vercel.
 
 ## How the ETA is Computed
 
-Every time on the page is LTA's own estimate, with nothing taken off. It gives no head start: leave at the last second and you can miss the bus. The home screen widget uses the same time. It shows it as a clock time, because it refreshes too rarely to count down honestly.
+Every time on the page is LTA's own estimate, with nothing taken off. It gives no head start: leave at the last second and you can miss the bus. The home screen widget uses the same time while `BUFFER_SECONDS` is 0. It shows it as a clock time, because it refreshes too rarely to count down honestly.
 
 | Time | Shown as |
 | --- | --- |
@@ -448,7 +450,7 @@ Visit `/debug?stop=<code>` (or `/debug` for the stops in `BUS_STOP_CODES`) to se
    git remote add origin <your-github-url>
    git push -u origin main
    ```
-2. **In Vercel**: Import the repo, set environment variables (`API_KEY`, and optionally `REFRESH_SECONDS`, `MAP_WINDOW_MINUTES` and the weather settings), deploy.
+2. **In Vercel**: Import the repo, set environment variables (`API_KEY`, and optionally `REFRESH_SECONDS`, `BUFFER_SECONDS`, `MAP_WINDOW_MINUTES` and the weather settings), deploy.
 
 **Root Directory must be set to the repo root** so Vercel finds `api/index.py`. `vercel.json` uses an explicit `@vercel/python` build rather than auto-detection, so the function is built reliably and `templates/`, `static/` and `data/` are bundled with it. A second build, `@vercel/static`, publishes `static/` to the CDN, and a route sends `/static/...` there with a 1 hour cache. The function keeps its own copy so that `uvicorn` serves the files locally.
 

@@ -101,6 +101,9 @@ SGT = timezone(timedelta(hours=8))
 
 API_KEY = os.environ["API_KEY"]
 REFRESH_SECONDS = int(os.environ.get("REFRESH_SECONDS", "20"))
+# Safety margin taken off the times in /arrivals.json only. 0 gives LTA's own
+# time, the same as the web page; raise it to make the widget err early.
+BUFFER_SECONDS = int(os.environ.get("BUFFER_SECONDS", "0"))
 
 # In the favourites view, only buses arriving within this many minutes get
 # plotted. That view answers "should I leave now", so anything further out is
@@ -1433,8 +1436,8 @@ async def arrivals_json(stop: str = "", services: str = ""):
     """One stop's next arrivals as data, for the home screen widget.
 
     ?services=49,334 keeps only those, in that order; one with nothing running
-    is left out. Each arrival is LTA's own estimate in epoch milliseconds, the
-    same time the web page counts down to.
+    is left out. Each arrival is LTA's own estimate in epoch milliseconds, less
+    BUFFER_SECONDS (0 by default, so it matches the web page).
     """
     code = valid_stop_code(stop)
     if not code:
@@ -1452,7 +1455,7 @@ async def arrivals_json(stop: str = "", services: str = ""):
                 {
                     "no": no,
                     "destination": running[no][0]["destination"],
-                    "arrivals": [b["arrival_ms"] for b in running[no]],
+                    "arrivals": [b["arrival_ms"] - BUFFER_SECONDS * 1000 for b in running[no]],
                 }
                 for no in wanted
                 if no in running
@@ -1533,6 +1536,7 @@ async def debug(request: Request, stop: str | None = None):
             "stops": await fetch_stops(now, stops),
             "updated_at": now.strftime("%H:%M:%S"),
             "now": now.isoformat(),
+            "buffer_seconds": BUFFER_SECONDS,
         },
         headers={"Cache-Control": "no-store"},
     )
