@@ -187,12 +187,46 @@ assert.equal(Glide.pinAlong(1000, 700), 300);
 // Never before the route's start or past your stop.
 assert.equal(Glide.pinAlong(1000, 1500), 0);
 assert.equal(Glide.pinAlong(1000, -20), 1000);
-// Stops strictly between the pin and yours: 400, 600, 800.
-assert.equal(Glide.stopsToGo(stopsM, 300, 1000), 3);
-// Gliding past the stop at 400 drops the count, with no new fix needed.
-assert.equal(Glide.stopsToGo(stopsM, 401, 1000), 2);
-// Past the last one: your stop is next. Your own stop is never counted.
-assert.equal(Glide.stopsToGo(stopsM, 850, 1000), 0);
+// One answer per stop, shared by the card's count, the map's bright dots and
+// the timeline. Your stop is index 5, at 1000 m.
+const states = (alongM) => Glide.stopStates(stopsM, alongM, 1000, 5);
+const coming = (alongM) => states(alongM).filter((s) => s === "coming").length;
+assert.deepEqual(states(300), ["passed", "passed", "coming", "coming", "coming", "yours", "after"]);
+assert.equal(coming(300), 3); // 400, 600, 800
+// A stop is passed the moment the pin reaches it, with no new fix needed.
+assert.equal(states(399)[2], "coming");
+assert.equal(states(400)[2], "passed");
+assert.equal(coming(401), 2);
+// Past the last one: your stop is next. Your own stop is never counted, and
+// stays yours once the pin is on it.
+assert.equal(coming(850), 0);
+assert.equal(states(1000)[5], "yours");
+assert.equal(states(1000)[6], "after");
+// Your stop missing from the line's stops: the count still works.
+assert.deepEqual(Glide.stopStates([0, 500, 1000], 100, 1000, -1), ["passed", "coming", "after"]);
+
+// Stops arrive as [code, name, lat, lon, metres]. Sorted by metres, because a
+// few lines list some slightly out of order.
+const stop = (code, m) => [code, "Stop " + code, 1.3, 103.8, m];
+const sorted = Glide.orderStops([stop("A", 0), stop("C", 520), stop("B", 500), stop("D", 900)], 900, "D");
+assert.deepEqual(sorted.stops.map((s) => s[0]), ["A", "B", "C", "D"]);
+assert.equal(sorted.mine, 3);
+// A loop calls at "L" twice: yours is the pass this bus is heading for.
+const loop = [stop("L", 0), stop("M", 400), stop("L", 900), stop("N", 1300)];
+assert.equal(Glide.orderStops(loop, 900, "L").mine, 2);
+assert.equal(Glide.orderStops(loop, 0, "L").mine, 0);
+assert.deepEqual(loop.map((s) => s[4]), [0, 400, 900, 1300]); // the shared cached list is left alone
+// Another stop at the same metre: yours comes first, so the other is "after".
+const tied = Glide.orderStops([stop("X", 0), stop("Y", 700), stop("Z", 700)], 700, "Z");
+assert.deepEqual(tied.stops.map((s) => s[0]), ["X", "Z", "Y"]);
+assert.equal(tied.mine, 1);
+assert.equal(Glide.orderStops(loop, 900, "Q").mine, -1);
+
+// What the timeline shows before anything is unfolded: from the last stop passed.
+assert.equal(Glide.firstShown(states(300)), 1);
+assert.equal(Glide.firstShown(states(0)), 0); // at the route's first stop: nothing to fold
+assert.equal(Glide.firstShown(["coming", "yours"]), 0); // none passed yet
+assert.equal(Glide.firstShown(states(850)), 4); // next stop is yours
 
 // Measured speed: road metres the bus closed on the stop over a window of fixes.
 assert.equal(Glide.MIN_MEASURE_MS, 45000);

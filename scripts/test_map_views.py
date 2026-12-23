@@ -360,6 +360,14 @@ assert quiet.status_code == 200 and "Nothing running at" in quiet.text
 assert "No answer from LTA" not in quiet.text
 assert client.get("/map-list").status_code == 200
 
+# A tapped bus's stops go between the map and the list, outside the part each
+# refresh replaces, so opened parts survive it. The start screen has no buses.
+for path in ("/map?stop=84009", "/map?stops=84009,11119"):
+    page = client.get(path).text
+    assert page.index('id="map"') < page.index('id="timeline"') < page.index('id="bus-list"'), path
+assert 'id="timeline"' not in client.get("/").text
+assert 'id="timeline"' not in client.get("/map-list?stop=84009").text
+
 # The old dashboard is gone; the debug view takes one stop.
 assert client.get("/arrivals").status_code == 404
 assert client.get("/debug?stop=84009").status_code == 200

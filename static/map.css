@@ -660,6 +660,135 @@ body[data-mode="start"] .map-frame {
   stroke-linecap: round;
 }
 
+/* ---- The stop timeline (showTimeline in map.html) ----------------------- */
+
+/* The tapped bus's stops, under the map. --signal is the bus's own colour, as
+   on its route line. */
+.timeline {
+  --signal: var(--text);
+  margin-top: 10px;
+  padding: 4px 12px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.timeline.soon { --signal: var(--amber); }
+.timeline.arriving { --signal: var(--red); }
+.timeline[hidden],
+.timeline [hidden] { display: none; }
+
+.timeline-stops { list-style: none; }
+
+.timeline-stops li,
+.timeline-fold {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--tap);
+  padding-left: 58px; /* clears the line and the bus badge */
+}
+
+/* Each stop draws its own piece of the line, so the line needs no measuring. */
+.timeline-stops li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 27px;
+  width: 5px;
+  background: var(--line);
+}
+
+.timeline-stops li.coming::before { background: var(--signal); }
+.timeline-stops li.yours::before { background: linear-gradient(var(--signal) 50%, var(--line) 50%); }
+.timeline-stops li:first-child::before { top: 50%; }
+.timeline-stops li:last-child::before { bottom: 50%; }
+
+/* The dot, matching the route's dots on the map. */
+.timeline-stops li::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 7px);
+  left: 22.5px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--edge);
+}
+
+.timeline-stops li.coming::after { background: var(--text); }
+.timeline-stops li.passed { color: var(--faint); }
+.timeline-stops li.after { color: var(--muted); }
+
+/* Your stop: the map's white ring. */
+.timeline-stops li.yours { font-weight: 600; }
+.timeline-stops li.yours::after {
+  top: calc(50% - 10px);
+  left: 19.5px;
+  width: 20px;
+  height: 20px;
+  border: 4px solid var(--text);
+  background: var(--ink);
+}
+
+.timeline-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-tag {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+/* On the top edge of the next stop, so it sits between that and the last one. */
+.timeline-bus {
+  position: absolute;
+  top: -12px;
+  left: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 47px;
+  height: 24px;
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--signal);
+  color: var(--on-signal);
+  font-family: var(--display);
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.timeline-fold {
+  border: 0;
+  background: none;
+  color: var(--cyan);
+  font: 500 0.88rem var(--body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.timeline-fold::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 28px;
+  border-left: 3px dotted var(--edge);
+}
+
 /* Your stop(s): a ring, so it reads as a place, never as another vehicle.
    White, not cyan: the map's expressways and water are blue-cyan, and a
    cyan ring sitting on one disappeared into it. */

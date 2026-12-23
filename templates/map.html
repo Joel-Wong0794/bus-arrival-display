@@ -150,6 +150,16 @@
     </div>
 
     {% if mode != "start" %}
+    {# The tapped bus's stops, filled by showTimeline(). Not a live region: the
+       card already announces each stop passed. Outside #bus-list, so a refresh
+       leaves it alone. #}
+    <section class="timeline" id="timeline" hidden>
+      <button type="button" class="timeline-fold" id="timeline-earlier" aria-controls="timeline-stops"></button>
+      {# role: Safari drops list semantics from a list with no bullets. #}
+      <ol class="timeline-stops" id="timeline-stops" role="list"></ol>
+      <button type="button" class="timeline-fold" id="timeline-after" aria-controls="timeline-stops"></button>
+    </section>
+
     <!-- No "load" trigger: the first render is already server-side, so the page
          costs one API call rather than two. -->
     <div
@@ -633,6 +643,11 @@
         delete marker._trailM;
       }
 
+      // A bus's key without its rank: "stop|service|destination".
+      function groupOf(key) {
+        return key.slice(0, key.lastIndexOf("|"));
+      }
+
       function syncMarkers() {
         var rows = document.querySelectorAll("#bus-list [data-lat]");
         var points = PLACE_POINTS.slice(); // what the first view frames
@@ -654,7 +669,7 @@
         for (var i = 0; i < rows.length; i++) {
           var row = rows[i];
           var key = row.getAttribute("data-key");
-          var groupKey = key.slice(0, key.lastIndexOf("|")); // drop the rank
+          var groupKey = groupOf(key);
           var at = L.latLng(
             parseFloat(row.getAttribute("data-lat")),
             parseFloat(row.getAttribute("data-lon"))
@@ -707,7 +722,7 @@
         // Unclaimed: the bus passed the stop, left the window, or lost GPS.
         for (var g in spare) {
           for (var j = 0; j < spare[g].length; j++) {
-            if (spare[g][j] === selected) clearRoute();
+            if (spare[g][j] === selected) keepListStill(clearRoute);
             map.removeLayer(spare[g][j]);
             dropTrail(spare[g][j]);
           }
@@ -791,7 +806,7 @@
       // Tapping a bus (its pin or its row) draws the whole line its service
       // drives, split at the bus: the road it has covered is faint, the road
       // still to drive to your stop is bright, and every stop on the way is a
-      // dot. The popup gains "N stops to go". One /route.json per service and
+      // dot, listed by name in the timeline below the map. One /route.json per service and
       // direction, cached by the browser for a day and here for the visit.
       //
       // Only for buses that fitted their line (data-route-*); a bus placed by
@@ -858,19 +873,162 @@
         view.alongM = alongM;
         view.done.setLatLngs(stretch(view.line, 0, alongM));
         view.ahead.setLatLngs(stretch(view.line, alongM, view.stopM));
-        var toGo = Glide.stopsToGo(view.stops.map(function (s) { return s.m; }), alongM, view.stopM);
+        var states = Glide.stopStates(view.stopsM, alongM, view.stopM, view.mine);
+        var toGo = states.filter(function (s) { return s === "coming"; }).length;
         if (toGo === view.toGo) return; // no stop passed: dots and words stand
         view.toGo = toGo;
-        view.stops.forEach(function (s) {
-          var coming = s.m > alongM && s.m < view.stopM;
-          s.dot.setRadius(coming ? 4 : 3);
-          var el = s.dot.getElement();
+        view.dots.forEach(function (dot, i) {
+          var coming = states[i] === "coming";
+          dot.setRadius(coming ? 4 : 3);
+          var el = dot.getElement();
           if (el) el.classList.toggle("coming", coming);
         });
+        if (timeline) drawTimeline(states);
         // How far along, in words: what the map already shows, said plainly.
         setRouteNote(
           toGo === 0 ? "Next stop is yours" : toGo + (toGo === 1 ? " stop" : " stops") + " before yours"
         );
+      }
+
+      // ---- The stop timeline ---------------------------------------------
+      // The route's stops by name, under the map. Built once per bus and route
+      // line; after that placeRoute() only updates it when a stop is passed,
+      // so a refresh keeps opened parts open and keyboard focus in place.
+      var timeline = null; // { id, marker, no, items, states, mine, from, earlier, after }
+
+      function showTimeline(marker, id, no, order) {
+        if (order.mine < 0) return hideTimeline(); // cannot say which stop is yours
+        if (timeline && timeline.marker === marker && timeline.id === id) return;
+        var list = document.getElementById("timeline-stops");
+        list.textContent = "";
+        var items = order.stops.map(function (s, i) {
+          var item = document.createElement("li");
+          var name = document.createElement("span");
+          name.className = "timeline-name";
+          name.textContent = s[1];
+          // What the line's colour shows, in words. Hidden, since it is on screen.
+          var say = document.createElement("span");
+          say.className = "visually-hidden";
+          item.append(name, say);
+          if (i === order.mine) {
+            var tag = document.createElement("span");
+            tag.className = "timeline-tag";
+            tag.textContent = "Your stop";
+            item.append(tag);
+          }
+          list.append(item);
+          return item;
+        });
+        var bus = document.createElement("span");
+        bus.className = "timeline-bus";
+        bus.setAttribute("aria-hidden", "true");
+        bus.textContent = no;
+        timeline = {
+          id: id, marker: marker, no: no, items: items, bus: bus, mine: order.mine,
+          from: Infinity, earlier: false, after: false,
+        };
+        var box = document.getElementById("timeline");
+        box.setAttribute("aria-label", "Stops for bus " + no);
+        box.hidden = false;
+      }
+
+      function drawTimeline(states) {
+        var t = timeline;
+        t.states = states;
+        // Fixed when opened, so a stop passed while you watch turns grey where
+        // it is. Only a pin sliding back can bring in an earlier one.
+        t.from = Math.min(t.from, Glide.firstShown(states));
+        var next = states.findIndex(function (s) { return s === "coming" || s === "yours"; });
+        t.items.forEach(function (item, i) {
+          item.className = states[i];
+          setText(item.querySelector(".visually-hidden"),
+            i === next ? ", bus " + t.no + " gets here next. " : states[i] === "passed" ? ", passed" : " ");
+        });
+        // The badge hangs on the next stop's top edge: between it and the last one.
+        t.items[next].prepend(t.bus);
+        foldTimeline();
+      }
+
+      function foldTimeline() {
+        var t = timeline;
+        t.items.forEach(function (item, i) {
+          item.hidden = (i < t.from && !t.earlier) || (i > t.mine && !t.after);
+        });
+        drawFold("timeline-earlier", t.from, t.earlier, "earlier");
+        drawFold("timeline-after", t.items.length - 1 - t.mine, t.after, "after");
+      }
+
+      function drawFold(id, count, open, which) {
+        var button = document.getElementById(id);
+        var stops = count === 1 ? " stop" : " stops";
+        button.hidden = count === 0;
+        button.setAttribute("aria-expanded", open);
+        setText(button, which === "earlier"
+          ? (open ? "Hide earlier stops" : count + " earlier" + stops)
+          : (open ? "Hide stops after yours" : count + stops + " after yours"));
+      }
+
+      ["earlier", "after"].forEach(function (which) {
+        var button = document.getElementById("timeline-" + which);
+        if (!button) return; // the start screen has no timeline
+        button.addEventListener("click", function () {
+          timeline[which] = !timeline[which];
+          foldTimeline();
+        });
+      });
+
+      function hideTimeline() {
+        timeline = null;
+        var box = document.getElementById("timeline");
+        if (box) box.hidden = true;
+      }
+
+      // ---- Moving the page -----------------------------------------------
+      // Opening a bus pushes the list down, so closing it puts the page back.
+      var back = null; // { group, key, top, mapTop } from when the bus was tapped
+
+      // The list row holding this bus's service. By group, not by key: a
+      // refresh may have made the "second bus" the "next bus" meanwhile.
+      function serviceRow(group) {
+        var found = Array.from(document.querySelectorAll("#bus-list [data-key]")).find(function (el) {
+          return groupOf(el.getAttribute("data-key")) === group;
+        });
+        return found ? found.closest(".svc") : null;
+      }
+
+      function rememberPlace(row) {
+        // A pin tapped while a bus is open: keep the place first left.
+        if (!row && selected) return;
+        back = { mapTop: document.getElementById("map").getBoundingClientRect().top };
+        if (!row) return;
+        back.key = row.getAttribute("data-key");
+        back.group = groupOf(back.key);
+        back.top = row.closest(".svc").getBoundingClientRect().top;
+      }
+
+      // You closed the bus: the row you tapped goes back to the same height on
+      // the screen, or the map does when there is no such row.
+      function closeBus(byKeyboard) {
+        if (!selected) return;
+        var place = back;
+        clearRoute();
+        var service = place.group && serviceRow(place.group);
+        var el = service || document.getElementById("map");
+        window.scrollBy(0, el.getBoundingClientRect().top - (service ? place.top : place.mapTop));
+        if (!byKeyboard || !service) return;
+        // The card's close button has just gone, and focus with it.
+        var bus = Array.from(service.querySelectorAll("[data-lat]"));
+        var same = bus.find(function (b) { return b.getAttribute("data-key") === place.key; }) || bus[0];
+        if (same) same.focus({ preventScroll: true });
+      }
+
+      // For changes above the list that you did not ask for. If you are reading
+      // the list, it stays where it is on the screen.
+      function keepListStill(change) {
+        var list = document.getElementById("bus-list");
+        var top = list.getBoundingClientRect().top;
+        change();
+        if (top < window.innerHeight / 2) window.scrollBy(0, list.getBoundingClientRect().top - top);
       }
 
       // The map is short so the arrivals show without scrolling, and grows
@@ -894,6 +1052,7 @@
 
       function clearRoute() {
         growMap(false);
+        hideTimeline();
         routeView = null;
         routeLayer.clearLayers();
         if (selected) {
@@ -909,11 +1068,18 @@
         map.getPane("stops").style.display = "";
       }
 
-      function selectMarker(marker) {
-        if (selected === marker) return drawRoute(marker, true);
-        if (selected) clearRoute();
-        selected = marker;
+      // row: the list element tapped, or nothing when it was the pin.
+      function selectMarker(marker, row) {
+        rememberPlace(row);
+        if (selected !== marker) {
+          if (selected) clearRoute();
+          selected = marker;
+          setRouteNote(""); // never the last bus's count while this one loads
+        }
         drawRoute(marker, true);
+        // The map to the top of the screen, so its bus and the timeline below
+        // it show together. After drawRoute, which has grown the map.
+        document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "start" });
       }
 
       // The card's words, from the bus's row: textContent throughout, since
@@ -936,6 +1102,7 @@
       // The card's moving parts: the time, and the colour that goes with it.
       function showCardTime(row) {
         document.getElementById("card-plate").className = "plate " + row.getAttribute("data-tier");
+        document.getElementById("timeline").className = "timeline " + row.getAttribute("data-tier");
         setText(document.getElementById("card-eta"), partsText(row._time.parts));
         setText(document.getElementById("card-eta-say"), row._time.spoken);
       }
@@ -958,20 +1125,24 @@
 
       function setRouteNote(text) {
         var note = document.getElementById("card-route");
-        note.textContent = text || "";
+        setText(note, text || "");
         note.hidden = !text;
       }
 
       // Tapping empty map, the card's close button, or Escape: put it back.
-      map.on("click", clearRoute);
-      document.getElementById("card-close").addEventListener("click", clearRoute);
+      map.on("click", function () { closeBus(false); });
+      document.getElementById("card-close").addEventListener("click", function (event) {
+        closeBus(event.detail === 0); // 0 clicks: Enter or Space on the button
+      });
       document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape" && selected) clearRoute();
+        if (event.key === "Escape") closeBus(true);
       });
 
       function drawRoute(marker, frame) {
         var row = rowOf(marker);
         if (!row) return;
+        // A tap moves the page itself (selectMarker); a refresh must not.
+        var settle = frame ? function (change) { change(); } : keepListStill;
         document.querySelectorAll("#bus-list .selected").forEach(function (r) {
           r.classList.remove("selected");
         });
@@ -988,6 +1159,7 @@
           // No fitted line: the card alone, and nothing stale behind it.
           routeView = null;
           routeLayer.clearLayers();
+          settle(hideTimeline);
           setRouteNote("Route not available for this bus right now");
           if (frame) frameBus(ends);
           return;
@@ -1009,6 +1181,7 @@
           L.polyline(stretch(line, stopM, end), L.extend({ className: "route-beyond" }, common)).addTo(routeLayer);
           // Covered (faint) and still to drive (bright, in the bus's own
           // colour). placeRoute() sets where one ends and the other starts.
+          var order = Glide.orderStops(route.stops, stopM, row.getAttribute("data-key").split("|")[0]);
           var view = {
             marker: marker,
             line: line,
@@ -1017,41 +1190,42 @@
             toGo: null,
             done: L.polyline([], L.extend({ className: "route-done" }, common)).addTo(routeLayer),
             ahead: L.polyline([], L.extend({ className: "route-ahead " + tier }, common)).addTo(routeLayer),
-            stops: route.stops.map(function (s) {
-              return {
-                m: s[4],
-                dot: L.circleMarker([s[2], s[3]], {
-                  pane: "route", radius: 3, className: "route-stop", interactive: false,
-                }).addTo(routeLayer),
-              };
+            mine: order.mine,
+            stopsM: order.stops.map(function (s) { return s[4]; }),
+            dots: order.stops.map(function (s) {
+              return L.circleMarker([s[2], s[3]], {
+                pane: "route", radius: 3, className: "route-stop", interactive: false,
+              }).addTo(routeLayer);
             }),
           };
           routeView = view;
-          // From the pin when it is gliding, so the card agrees with what
-          // the map shows; from LTA's fix when it is not.
-          placeRoute(view, marker._glide ? Glide.pinAlong(stopM, marker._left) : along);
+          settle(function () {
+            showTimeline(marker, [service, pattern, stopM].join("|"), row.getAttribute("data-no"), order);
+            // From the pin when it is gliding, so the card agrees with what
+            // the map shows; from LTA's fix when it is not.
+            placeRoute(view, marker._glide ? Glide.pinAlong(stopM, marker._left) : along);
+          });
           var ahead = view.ahead.getLatLngs();
           // On a tap, frame the bus and the road to your stop (not the whole
           // route, which can cross the island). Not on later polls, so the
           // map never moves while you are looking at it.
           if (frame) frameBus(ahead.length > 1 ? ahead.concat([marker.getLatLng()]) : ends);
         }).catch(function () {
-          // No route: the card still works, and the bus is still shown.
-          if (frame && selected === marker) frameBus(ends);
+          if (selected !== marker) return;
+          // No route: the card still works, and the bus is still shown. The
+          // next refresh asks again.
+          routeView = null;
+          routeLayer.clearLayers();
+          settle(hideTimeline);
+          setRouteNote("Couldn't load the route");
+          if (frame) frameBus(ends);
         });
       }
 
       function focusBus(row) {
         var marker = markers[row.getAttribute("data-key")];
         if (!marker) return;
-        selectMarker(marker); // grows the map, draws and frames the route
-        // Tapping a bus is pointless if its map is off the screen. Measured
-        // after the map has grown, since that is what has to fit.
-        var frame = document.getElementById("map");
-        var box = frame.getBoundingClientRect();
-        if (box.top < 0 || box.bottom > window.innerHeight) {
-          frame.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
+        selectMarker(marker, row); // grows the map, draws and frames the route
       }
 
       // Delegated, so the handler survives every htmx swap of the rows. Rows
