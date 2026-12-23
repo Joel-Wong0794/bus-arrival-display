@@ -103,7 +103,7 @@ session.
 
 ## Arrivals as data
 
-`GET /arrivals.json?stop=28561&services=49,334` returns one stop's next arrivals for the home screen widget. `services` is optional. Each arrival is epoch milliseconds with `BUFFER_SECONDS` already taken off. A bad stop code is a 400 and an upstream failure a 502.
+`GET /arrivals.json?stop=28561&services=49,334` returns one stop's next arrivals for the home screen widget. `services` is optional. Each arrival is LTA's own estimate in epoch milliseconds, less `BUFFER_SECONDS` (0 by default, so it is the same time the page counts down to). A bad stop code is a 400 and an upstream failure a 502.
 
 ## Setup
 
@@ -111,7 +111,7 @@ session.
 2. **Copy `.env.example` to `.env`** and fill in:
    - `API_KEY` — your DataMall key
    - `REFRESH_SECONDS` — poll interval (default 20, keep it ≥ 10)
-   - `BUFFER_SECONDS` — seconds taken off the times in `/arrivals.json`, for the widget (default 30)
+   - `BUFFER_SECONDS` — seconds taken off the times in `/arrivals.json`, for the widget (default 0)
 3. **Install**: `pip install -r requirements-dev.txt` (the app's requirements plus `uvicorn` to run it locally)
 4. **Run locally**: `uvicorn index:app --app-dir api --reload`
 5. **Visit**: http://localhost:8000
@@ -124,7 +124,7 @@ session.
 | `BUS_STOP_CODES`  | —       | Optional. Comma-separated stop codes shown by `/debug` when no `?stop=` is given. Favourites no longer come from here — see [Favourites](#favourites). |
 | `BUS_STOP_NAMES`  | —       | Optional. Display names for `BUS_STOP_CODES`, comma-separated. Falls back to the code itself if missing. |
 | `REFRESH_SECONDS` | 20      | Poll interval in seconds. Doesn't affect how fast the countdown ticks (that's 1s client-side); just how often we fetch fresh data.                                      |
-| `BUFFER_SECONDS`  | 30      | Safety margin taken off the times in [`/arrivals.json`](#arrivals-as-data), which the home screen widget reads. The web page does not use it. Set to 0 to disable. |
+| `BUFFER_SECONDS`  | 0       | Safety margin taken off the times in [`/arrivals.json`](#arrivals-as-data), which the home screen widget reads. The web page does not use it, so any value above 0 makes the two differ. |
 | `MAP_WINDOW_MINUTES` | 5    | Only buses arriving within this many minutes are listed and pinned in the favourites view. Picking a single stop shows everything running there. |
 | `WEATHER_API_KEY` | —       | Optional. `x-api-key` for data.gov.sg. The endpoint works without one; a key only raises the rate limit.                                                                 |
 | `WEATHER_REGION`  | `west`  | Which NEA forecast region to fall back to when no stop position is known: `north`, `south`, `east`, `west`, `central`. |
@@ -135,7 +135,7 @@ session.
 
 ## How the ETA is Computed
 
-Every time on the page is LTA's own estimate, with nothing taken off. It gives no head start: leave at the last second and you can miss the bus. The home screen widget still takes off `BUFFER_SECONDS`, so it reads 30 s shorter than the page for the same bus.
+Every time on the page is LTA's own estimate, with nothing taken off. It gives no head start: leave at the last second and you can miss the bus. The home screen widget uses the same time while `BUFFER_SECONDS` is 0. It shows it as a clock time, because it refreshes too rarely to count down honestly.
 
 | Time | Shown as |
 | --- | --- |

@@ -9,7 +9,12 @@ import os
 import pathlib
 import sys
 
+import dotenv
+
 os.environ.setdefault("API_KEY", "test")
+# Check the default margin, not whatever this machine's .env sets.
+os.environ.pop("BUFFER_SECONDS", None)
+dotenv.load_dotenv = lambda *args, **kwargs: False
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import httpx2  # noqa: E402
 import index  # noqa: E402
@@ -28,7 +33,6 @@ async def fake_arrivals(api_key, stop_code, now):
 
 index.get_bus_arrival = fake_arrivals
 client = TestClient(index.app)
-margin = index.BUFFER_SECONDS * 1000
 
 response = client.get("/arrivals.json?stop=28561")
 assert response.status_code == 200, response.status_code
@@ -36,9 +40,15 @@ assert response.headers["Cache-Control"] == "no-store", response.headers
 body = response.json()
 assert body["stop"] == "28561" and body["name"] == index.stop_name("28561"), body
 assert [s["no"] for s in body["services"]] == ["49", "334"], body
-# The safety margin is already taken off, so the widget's clock times err early.
+# By default LTA's own times, untouched, so the widget and the web page agree.
 first = body["services"][0]
-assert first == {"no": "49", "destination": "Loop", "arrivals": [1_000_000 - margin, 2_000_000 - margin]}, first
+assert first == {"no": "49", "destination": "Loop", "arrivals": [1_000_000, 2_000_000]}, first
+
+# A margin, when set, comes off every time.
+index.BUFFER_SECONDS = 30
+first = client.get("/arrivals.json?stop=28561").json()["services"][0]
+assert first["arrivals"] == [970_000, 1_970_000], first
+index.BUFFER_SECONDS = 0
 
 # ?services= keeps only those, in the order asked, and skips ones not running.
 picked = client.get("/arrivals.json?stop=28561&services=334,%2049,777").json()
