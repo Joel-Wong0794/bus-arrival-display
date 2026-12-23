@@ -45,7 +45,7 @@ fall behind.
 
 | Time | Shown as |
 | --- | --- |
-| Next bus, live position | `12m 05s`, `4m 30s`, down to `1m 00s` |
+| Next bus, live position | `12m 05s`, `4m 30s`, down to `1m 01s`, then "Arr" |
 | Next bus, no live position | Whole minutes, as today, dashed plate |
 | The two later times | Whole minutes |
 | Map card | Seconds for a next bus, whole minutes for a later one |
@@ -60,15 +60,17 @@ Otherwise one row could mix two kinds of time. Minutes are still rounded down.
 things 30 s later than today: when a bus turns amber, when it turns red, and
 when it enters the favourites view.
 
-**Colours follow the number.** Red under 1 minute, amber from 1 minute to
+**Colours follow the number.** Red from 1 minute down, amber from 1m 01s to
 5m 59s, grey from 6 minutes. The browser updates the row, its map pin and the
-card together, so they cannot disagree between refreshes. "Arr" shows under
-1 minute for every bus, so it starts together with red.
+card together, so they cannot disagree between refreshes. "Arr" shows from
+1 minute down for every bus, so it starts together with red.
 
 Changed 23 Dec 2026, after the first build: a bus with a live position used to
 tick `59s` to `0s` in red and show "Arr" only at LTA's time. The owner asked for
 "Arr" from 1 minute. Trade-off: it nudges people to be at the stop and hides the
 least reliable seconds, but they cannot see if the bus is 50 or 5 seconds away.
+Corrected the same day: the last countdown is `1m 01s`, and "Arr" takes the
+place of `1m 00s`. `/debug` and the favourites window still count whole minutes.
 
 **Rows sort by exact arrival time.** Today they sort by whole minutes, which
 could put `4m 50s` above `4m 10s`. Order changes only at a refresh, so rows do
@@ -129,8 +131,8 @@ labels.
 
 ## How to check
 
-- New `scripts/test_countdown.js`: the text and colour either side of 6 min,
-  1 min and 0; buses without a live position; a wrong phone clock; the change
+- New `scripts/test_countdown.js`: the text and colour either side of 6 min
+  and 1m 01s, and at 0; buses without a live position; a wrong phone clock; the change
   note at 10 s and 11 s; stale data dropping the seconds.
 - `scripts/test_upstream.py`: minutes no longer take off the margin.
 - `scripts/test_map_views.py`: every bus carries its target time; rows are in

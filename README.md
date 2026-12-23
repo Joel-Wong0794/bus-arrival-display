@@ -139,7 +139,7 @@ Every time on the page is LTA's own estimate, with nothing taken off. It gives n
 
 | Time | Shown as |
 | --- | --- |
-| Next bus, live position | Seconds: `12m 05s`, `4m 30s`, down to `1m 00s` |
+| Next bus, live position | Seconds: `12m 05s`, `4m 30s`, down to `1m 01s`, then "Arr" |
 | Next bus, no live position | Whole minutes: its time comes from the timetable and hardly moves |
 | The two later times | Whole minutes |
 | Card for a tapped bus | Seconds for a next bus, whole minutes for a later one |
@@ -161,11 +161,11 @@ Two colours carry the meaning, on the pins and in the list alike — the amber a
 
 | Colour | Meaning |
 | ------ | ------- |
-| Red    | Under 1 minute: the time reads "Arr" |
-| Amber  | From 1 minute up to `MAP_WINDOW_MINUTES` (5 by default, so up to 5m 59s), the same "leave now" line the favourites view uses |
+| Red    | From 1 minute down: the time reads "Arr" |
+| Amber  | From 1m 01s up to `MAP_WINDOW_MINUTES` (5 by default, so up to 5m 59s), the same "leave now" line the favourites view uses |
 | Grey   | Later than that: a dark plate and a grey countdown, no signal colour |
 
-The row, its pin and the card change colour together as the time passes, not only at a refresh. Colour is never the only signal: the time beside it says the same, and turns to **Arr** together with red, for every bus. So **Arr** can show for up to a minute before LTA's time: be at the stop, because the page no longer says how many seconds are left. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is [one service](#one-row-per-service): a route plate (the service number, filled with the colour of its next bus), the destination, a small line about that next bus (the stop it is due at in the favourites view, its distance, crowding and vehicle type), its countdown on the right, and the two buses after it as smaller numbers below, each in its own colour. A smaller number with a dashed underline has no GPS fix. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
+The row, its pin and the card change colour together as the time passes, not only at a refresh. Colour is never the only signal: the time beside it says the same, and turns to **Arr** together with red, for every bus. So **Arr** can show for about a minute before LTA's time: be at the stop, because the page no longer says how many seconds are left. A bus with no GPS fix (so no pin to tap) gets a dashed outline instead of a filled plate. Your stop is a white ring; the map's own tiles are desaturated so its blue roads and red place icons don't compete with the buses. Each list row is [one service](#one-row-per-service): a route plate (the service number, filled with the colour of its next bus), the destination, a small line about that next bus (the stop it is due at in the favourites view, its distance, crowding and vehicle type), its countdown on the right, and the two buses after it as smaller numbers below, each in its own colour. A smaller number with a dashed underline has no GPS fix. A line over the map's top-left corner says what the map is showing, including when it is empty ("Nothing in 5 min · next 20 in 9 min"), so an empty map is never a silent one.
 
 ### One row per service
 
@@ -273,7 +273,7 @@ For each bus, `route_path` in [`api/index.py`](api/index.py) works out where on 
 | Fix age | 15 s + half the poll interval (25 s at 20 s polls), at most 30 s | A fix is old before the page sees it; the shadow starts from when the bus was there, so the pin is drawn where it likely is now, not where it was. The 15 s (`LTA_LAG_S` in `static/glide.js`) is tuned by eye: 5 s, then 10 s, still left pins trailing buses on the ground. Shrunk when the bus covered less ground than LTA's pace over its last 45–90 s of fixes, so a crawling bus at peak isn't drawn ahead |
 | Pace | road distance to stop ÷ time LTA says remains | Pin arrives when the countdown says it will |
 | Speed ceiling | 60 km/h | An "Arr" ETA for a bus 1 km out must not fling the pin across the map |
-| Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA's time comes (up to a minute after the bus first reads "Arr"), the pin pulls in |
+| Hold short of the stop | 80 m, until LTA's arrival time | Never "arrive" on a guess early; once LTA's time comes (about a minute after the bus first reads "Arr"), the pin pulls in |
 | Revise on each fix | ~1 s slide to where the fix puts the bus now | The fix is the truth; gliding only fills the 20 s between fixes |
 | Hold, don't reverse | pin ≤ 100 m ahead of where the new fix says it should be heading | Waits for it rather than sliding back |
 | Leash | glide at most 100 m past where the latest fix puts the bus | buses stop and go; gliding blind for ~40 s past a dwelling bus meant the next fix pulled the pin back (39% of fixes, 50% near the stop); rarely, when LTA's ETA lengthens, a short slide back remains |
@@ -471,6 +471,6 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 20. Tap a bus: its road to your stop should light up, the card should say how many stops are left, and tapping empty map should clear it.
 21. Run `python scripts/test_upstream.py` — the real request code against canned replies: the 10 s per-stop cache, failures and cancellations, and the 20-connection cap.
 22. Open `/map?stop=14381` (123 and 131 call there in both directions) for a minute: each direction should have its own row, and no pins should pile up as the list refreshes.
-23. Watch a tracked bus on `/map?stop=<code>` pass 1 minute: after `1m 00s` its row, pin and card should turn red together, the row and card should read "Arr" at that same moment, and nothing should shift sideways. Its minutes should match "Displayed" on `/debug?stop=<code>`.
+23. Watch a tracked bus on `/map?stop=<code>` pass 1 minute: after `1m 01s`, with no `1m 00s`, its row, pin and card should turn red together, the row and card should read "Arr" at that same moment, and nothing should shift sideways. Its minutes should match "Displayed" on `/debug?stop=<code>`, except that `/debug` changes to "Arr" one second later, at 59 s.
 24. Go offline for over a minute: the rows should keep counting, then drop to whole minutes under "No update for 1 min". Reconnect, and the seconds should come back at the next refresh. Switch to another app for a minute and return: the first time you see should already be right.
 25. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.

@@ -313,6 +313,26 @@ listing = client.get("/map-list?stops=14381,14389").text
 assert re.findall(r'class="bus-dest">([^<]*)<', listing) == ["to Y", "to Z", "to X"]
 
 
+# The first draw turns to a red "Arr" at the same moment as the browser's own
+# countdown (static/countdown.js), or a bus would flip on the first tick.
+# "minutes" is unchanged: 60 s is still 1 there, for /debug and the favourites.
+async def around_a_minute(api_key, code, now):
+    def left(seconds):
+        return {**due_in(seconds, "to X"), "minutes": int(seconds // 60), "exact_minutes": seconds / 60}
+
+    return [("5", [left(60.999), left(60.999)]), ("6", [left(61), left(61)])]
+
+
+index.get_bus_arrival = around_a_minute
+for query in ("stop=14381", "stops=14381"):
+    listing = client.get(f"/map-list?{query}").text
+    arr, one = listing.split('<li class="svc')[1:]
+    assert arr.count('data-tier="arriving"') == 2 and arr.count(">Arr<") == 2, arr
+    assert arr.count('eta-say">Arriving<') == 2, arr
+    assert one.count('data-tier="soon"') == 2 and one.count('eta-say">1 min<') == 2, one
+    assert "Arr" not in one, one
+
+
 # LTA failing. Every stop in view: a refresh is a 502, which htmx does not swap
 # in, so the rows on screen stay. A first load has no rows to keep, so it says so.
 async def half_down(api_key, code, now):

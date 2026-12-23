@@ -1,7 +1,7 @@
 {#- Three tiers, like a stop's LED panel: red arriving, amber soon enough to
     walk for, grey for later. Colour only where acting on it matters. -#}
 {%- macro tier_of(bus) -%}
-  {{ "arriving" if bus.minutes == 0 else "soon" if bus.minutes <= soon_minutes else "later" }}
+  {{ "arriving" if bus.arriving else "soon" if bus.minutes <= soon_minutes else "later" }}
 {%- endmacro -%}
 
 {#- Everything the map needs to know about one bus. The map reads its pins off
@@ -113,13 +113,13 @@
          screen readers get the whole minutes in eta-say. #}
       <span class="eta">
         <span class="eta-show" aria-hidden="true">
-          {%- if bus.minutes == 0 -%}
+          {%- if bus.arriving -%}
           <span class="eta-num">Arr</span>
           {%- else -%}
           <span class="eta-num">{{ bus.minutes }}</span><span class="eta-unit">min</span>
           {%- endif -%}
         </span>
-        <span class="visually-hidden eta-say">{{ "Arriving" if bus.minutes == 0 else bus.minutes ~ " min" }}</span>
+        <span class="visually-hidden eta-say">{{ "Arriving" if bus.arriving else bus.minutes ~ " min" }}</span>
       </span>
     </div>
     {% if row | length > 1 %}
@@ -129,9 +129,9 @@
          later one is a time to read, not a pin to open. #}
       {% set on_map = mode != "favourites" or after.minutes <= window_minutes %}
       <span class="bus-after {{ tier_of(after) }}{% if not on_map %} off-map{% elif after.lat is none %} untracked{% endif %}"{% if on_map %}{{ bus_data(after) }}{% else %} data-arrival="{{ after.arrival_ms }}" data-tier="{{ tier_of(after) }}"{% endif %}>
-        <span class="eta-show" aria-hidden="true">{{ "Arr" if after.minutes == 0 else after.minutes }}</span>
+        <span class="eta-show" aria-hidden="true">{{ "Arr" if after.arriving else after.minutes }}</span>
         {#- The same time in words, for screen readers. -#}
-        <span class="visually-hidden">Then {{ after.service_no }}: <span class="eta-say">{{ "Arriving" if after.minutes == 0 else after.minutes ~ " min" }}</span>{{ ", no live position" if on_map and after.lat is none }}</span>
+        <span class="visually-hidden">Then {{ after.service_no }}: <span class="eta-say">{{ "Arriving" if after.arriving else after.minutes ~ " min" }}</span>{{ ", no live position" if on_map and after.lat is none }}</span>
       </span>
       {% endfor %}
     </div>
