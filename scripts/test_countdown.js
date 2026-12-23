@@ -65,6 +65,43 @@ assert.equal(Countdown.changeNote(SERVER, SERVER - s(40)), "Now 40 s sooner");
 assert.equal(Countdown.changeNote(SERVER, SERVER + s(130)), "Now 2 min 10 s later");
 assert.equal(Countdown.changeNote(SERVER, SERVER + s(120)), "Now 2 min later");
 
+// Which times moved in a refresh, for one service's buses. A bus is
+// {bus, arrival}: `bus` is its pin's number, null without a live position.
+// Arrivals are in seconds from SERVER here, to keep the cases readable.
+const moved = (before, after, now = 0) => {
+  const list = (buses) => buses && buses.map(([bus, at]) => ({ bus, arrival: SERVER + s(at) }));
+  return Countdown.movedTimes(list(before), list(after), SERVER + s(now));
+};
+// A minute or more, either way, on the next bus or a later one.
+assert.deepEqual(moved([[1, 300], [2, 900]], [[1, 360], [2, 900]]), [0]);
+assert.deepEqual(moved([[1, 300], [2, 900]], [[1, 300], [2, 780]]), [1]);
+// Under a minute.
+assert.deepEqual(moved([[1, 300]], [[1, 359]]), []);
+assert.deepEqual(moved([[1, 300]], [[1, 241]]), []);
+// The normal countdown: minutes pass, LTA's arrival time stays.
+assert.deepEqual(moved([[1, 300], [null, 900]], [[1, 300], [null, 900]], 200), []);
+// First load, and a service that was not listed before: nothing to compare.
+assert.deepEqual(moved(undefined, [[1, 300]]), []);
+assert.deepEqual(moved([], [[1, 300]]), []);
+// A newly listed bus, with and without a position.
+assert.deepEqual(moved([[1, 300]], [[1, 300], [2, 900]]), []);
+assert.deepEqual(moved([[1, 300]], [[1, 300], [null, 900]]), []);
+// The first bus leaves and the others move up a place.
+assert.deepEqual(moved([[1, 20], [2, 600], [3, 1200]], [[2, 600], [3, 1200], [4, 1800]], 20), []);
+assert.deepEqual(moved([[null, 20], [null, 600], [null, 1200]], [[null, 600], [null, 1200], [null, 1800]], 20), []);
+// It leaves, and the bus that takes its place really did move.
+assert.deepEqual(moved([[1, 20], [2, 600]], [[2, 720], [3, 1500]], 20), [0]);
+assert.deepEqual(moved([[null, 20], [null, 600]], [[null, 720], [null, 1500]], 20), [0]);
+// The last listed bus leaves: the next one is new, not 10 minutes late.
+assert.deepEqual(moved([[null, 20]], [[null, 620]], 20), []);
+// A pin that is a different bus, however close the times.
+assert.deepEqual(moved([[1, 300]], [[2, 420]]), []);
+// A timetable bus that starts or stops reporting its position is the same bus.
+assert.deepEqual(moved([[null, 600]], [[5, 720]]), [0]);
+assert.deepEqual(moved([[5, 600]], [[null, 720]]), [0]);
+// Bus 1 leaves as bus 2 gains a position: the bus behind it is new.
+assert.deepEqual(moved([[1, 20], [null, 600]], [[2, 600], [null, 1200]], 20), []);
+
 // Data goes stale 60 s after the last good refresh. 0 means still fresh.
 assert.equal(Countdown.staleMinutes(SERVER, SERVER + 59_999), 0);
 assert.equal(Countdown.staleMinutes(SERVER, SERVER + s(60)), 1);

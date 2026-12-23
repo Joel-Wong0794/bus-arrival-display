@@ -449,6 +449,30 @@
         sub.textContent = note;
       }
 
+      // Highlights each time that moved by a minute or more. It covers every
+      // time, where noteChange above covers only a next bus with a pin.
+      // Runs after the pins are matched: row._bus says which bus a row is.
+      var lastTimes = {}; // "stop|service|destination" -> last poll's buses
+      function highlightMoves(now) {
+        var times = {};
+        document.querySelectorAll("#bus-list .svc [data-arrival]").forEach(function (el) {
+          // A bus past the favourites window has no key: its row's has the group.
+          var group = groupOf(el.closest(".svc").querySelector("[data-key]").getAttribute("data-key"));
+          (times[group] = times[group] || []).push({
+            bus: el._bus || null,
+            arrival: parseInt(el.getAttribute("data-arrival"), 10),
+            el: el,
+          });
+        });
+        for (var group in times) {
+          Countdown.movedTimes(lastTimes[group], times[group], now + clockOffset).forEach(function (i) {
+            times[group][i].el.classList.add("moved");
+          });
+          times[group].forEach(function (t) { delete t.el; }); // the next swap drops these rows
+        }
+        lastTimes = times;
+      }
+
       // Row key ("stop|service|rank") -> the marker drawn for that row. Rebuilt
       // on every poll, because ranks shift: when a service's first bus passes
       // the stop, its second bus becomes rank 0. Keying markers by rank alone
@@ -457,6 +481,7 @@
       // a pin keeps following the same physical bus and an open popup stays
       // open on it.
       var markers = {};
+      var busCount = 0; // numbers each new bus a pin follows (marker._bus)
       var fitted = false;
 
       // Picks the existing marker of this service at this stop nearest the
@@ -706,9 +731,10 @@
           // bus", so it knows what LTA last said about this one. A fix that is
           // well further from the stop is another vehicle on an old pin (the
           // rule anchor() uses), whose time did not move.
-          if (marker._arrival && !(marker._glide && marker._glide.d0 - before > Glide.JITTER_M)) {
-            noteChange(row, marker._arrival, now);
-          }
+          var swapped = marker._glide && marker._glide.d0 - before > Glide.JITTER_M;
+          if (marker._arrival && !swapped) noteChange(row, marker._arrival, now);
+          if (!marker._bus || swapped) marker._bus = ++busCount;
+          row._bus = marker._bus;
           marker._arrival = due;
 
           // LTA vs actual: did this fix put the bus at its stop? Needs the
@@ -718,6 +744,8 @@
             if (record) logArrival(record, no, row.getAttribute("data-stop"));
           }
         }
+
+        highlightMoves(now);
 
         // Unclaimed: the bus passed the stop, left the window, or lost GPS.
         for (var g in spare) {

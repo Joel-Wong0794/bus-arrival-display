@@ -11,6 +11,8 @@
 var Countdown = (function () {
   // LTA moves its estimate all the time; a smaller change is not worth a word.
   var CHANGE_NOTE_S = 10;
+  // A time that moves this far in one refresh is highlighted.
+  var MOVED_MS = 60 * 1000;
   // "Arr" from here down, in place of "1m 00s": the last countdown is "1m 01s".
   // The first draw uses the same number: ARRIVING_S in api/index.py.
   var ARRIVING_S = 60;
@@ -67,6 +69,49 @@ var Countdown = (function () {
     return "Now " + words.join(" ") + (moved > 0 ? " later" : " sooner");
   }
 
+  /**
+   * Which buses of one service moved by a minute or more since the last
+   * refresh, as indexes into `after`. Compares LTA's arrival times, not the
+   * minutes left, so a countdown running down is not a move.
+   *
+   * before, after  [{bus, arrival}, ...]; before is undefined on first load.
+   *                bus: the number of the pin following it, null if it has no
+   *                live position. arrival: epoch ms.
+   *
+   * Place in the list says nothing: when the first bus leaves, the rest move
+   * up. So buses match by pin. Timetable buses have none and match by time:
+   * two are the same bus when each is the other's nearest. When unsure, it
+   * says nothing moved.
+   */
+  function movedTimes(before, after, nowMs) {
+    function gap(a, b) { return Math.abs(a.arrival - b.arrival); }
+    function nearest(bus, list) {
+      return list.reduce(function (best, b) {
+        return !best || gap(bus, b) < gap(bus, best) ? b : best;
+      }, null);
+    }
+    function pinned(bus, list) {
+      return bus.bus === null ? undefined : list.find(function (b) { return b.bus === bus.bus; });
+    }
+    before = before || [];
+    var newcomers = after.filter(function (b) { return !pinned(b, before); });
+    // A bus due within a minute has probably left, so it is nobody's match.
+    var unclaimed = before.filter(function (b) {
+      return !pinned(b, after) && b.arrival - nowMs > ARRIVING_S * 1000;
+    });
+    var moved = [];
+    after.forEach(function (bus, i) {
+      var was = pinned(bus, before);
+      if (!was) {
+        was = nearest(bus, unclaimed);
+        if (!was || nearest(was, newcomers) !== bus) return;
+        if (was.bus !== null && bus.bus !== null) return; // two pins, two buses
+      }
+      if (gap(bus, was) >= MOVED_MS) moved.push(i);
+    });
+    return moved;
+  }
+
   /** Whole minutes since the last good refresh once it is stale, 0 before. */
   function staleMinutes(lastGoodMs, nowMs) {
     var age = nowMs - lastGoodMs;
@@ -77,6 +122,7 @@ var Countdown = (function () {
     show: show,
     clockOffset: clockOffset,
     changeNote: changeNote,
+    movedTimes: movedTimes,
     staleMinutes: staleMinutes,
   };
 })();
