@@ -54,7 +54,9 @@ session.
    resetting the map on every refresh.
 4. Typing in the stop search sends a delayed htmx request to `/stops`. Selecting
    a result opens `/map?stop=<code>`, making the selected stop bookmarkable and
-   keeping the choice local to that browser tab.
+   keeping the choice local to that browser tab. Every view is a full page
+   load, joined by a 200 ms fade (`@view-transition` in `static/map.css`).
+   Browsers without support, and phones set to reduce motion, get no fade.
 5. The page also downloads `/stops.json` once (every stop's code, name, and
    position, cached for a day). From zoom 15 inward the browser draws the stops
    in view as grey bus-stop signs, filtering that list itself, so panning makes
@@ -487,3 +489,4 @@ Self-checks, no test framework: each `scripts/test_*` file is plain asserts and 
 23. Watch a tracked bus on `/map?stop=<code>` pass 1 minute: after `1m 01s`, with no `1m 00s`, its row, pin and card should turn red together, the row and card should read "Arr" at that same moment, and nothing should shift sideways. Its minutes should match "Displayed" on `/debug?stop=<code>`, except that `/debug` changes to "Arr" one second later, at 59 s.
 24. Go offline for over a minute: the rows should keep counting, then drop to whole minutes under "No update for 1 min". Reconnect, and the seconds should come back at the next refresh. Switch to another app for a minute and return: the first time you see should already be right.
 25. Run `python scripts/test_vercel_config.py` — `vercel.json` routing: `/static/...` to the CDN with a 1 hour cache, everything else to Python.
+26. Watch a busy stop, then the favourites view, through several refreshes: a time that jumps by a minute or more should be outlined for about two seconds without anything shifting, and nothing should be outlined on first load or when the first bus leaves. Open another stop: the page should fade. Turn on "reduce motion" on the phone: no outline and no fade.

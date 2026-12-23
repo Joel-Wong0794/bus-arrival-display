@@ -1289,7 +1289,23 @@ body[data-mode="start"] .map-frame {
   transform: translate(-50%, 0);
 }
 
+/* ---- Between pages ------------------------------------------------------ */
+
+/* Opening a stop is a full page load: fade from the old page to the new one.
+   Both pages must load this file. Browsers without support ignore it. */
+@view-transition { navigation: auto; }
+
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: var(--ease);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* The rule below cannot reach the ::view-transition pseudo-elements. */
+  @view-transition { navigation: none; }
+
   *,
   *::before,
   *::after {
